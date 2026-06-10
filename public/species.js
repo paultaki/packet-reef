@@ -1,0 +1,286 @@
+// Procedural low-poly sea creatures, one species per traffic class.
+// Every builder returns a THREE.Group facing +X, roughly 1–3 units long,
+// with group.userData.anim describing how fish.js should animate it.
+
+import * as THREE from 'three';
+
+// ---- shared caches (geometries are unit-sized; meshes scale them) ----
+
+const GEO = new Map();
+function geo(kind) {
+  if (!GEO.has(kind)) {
+    GEO.set(kind, {
+      sphere: () => new THREE.SphereGeometry(1, 9, 7),
+      dome: () => new THREE.SphereGeometry(1, 10, 7, 0, Math.PI * 2, 0, Math.PI / 2),
+      cone: () => new THREE.ConeGeometry(1, 1, 7),
+      cyl: () => new THREE.CylinderGeometry(1, 1, 1, 6),
+      box: () => new THREE.BoxGeometry(1, 1, 1),
+      capsule: () => new THREE.CapsuleGeometry(1, 1, 3, 8),
+      torus: () => new THREE.TorusGeometry(1, 0.28, 6, 10, Math.PI * 1.5),
+    }[kind]());
+  }
+  return GEO.get(kind);
+}
+
+const MATS = new Map();
+function mat(color, opts = {}) {
+  const key = `${color}|${opts.transparent ? opts.opacity : 1}|${opts.emissive ?? 0}`;
+  if (!MATS.has(key)) {
+    MATS.set(key, new THREE.MeshStandardMaterial({
+      color,
+      flatShading: true,
+      roughness: 0.65,
+      metalness: 0.05,
+      emissive: opts.emissive ?? 0x000000,
+      emissiveIntensity: opts.emissiveIntensity ?? 0.35,
+      transparent: !!opts.transparent,
+      opacity: opts.opacity ?? 1,
+      side: opts.side ?? THREE.FrontSide,
+      depthWrite: opts.transparent ? false : true,
+    }));
+  }
+  return MATS.get(key);
+}
+
+function m(kind, color, { p = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], o = {} } = {}) {
+  const mesh = new THREE.Mesh(geo(kind), mat(color, o));
+  mesh.position.set(...p);
+  mesh.rotation.set(...r);
+  mesh.scale.set(...s);
+  return mesh;
+}
+
+function eyes(g, x, y, z, size = 0.07) {
+  g.add(m('sphere', 0x0b1c26, { p: [x, y, z], s: [size, size, size] }));
+  g.add(m('sphere', 0x0b1c26, { p: [x, y, -z], s: [size, size, size] }));
+}
+
+const RZ = Math.PI / 2; // cones point +Y by default; rotate to point along X
+
+// ---- builders ----
+
+function tang(c) {
+  const g = new THREE.Group();
+  g.add(m('sphere', c, { s: [1.05, 0.78, 0.3] }));
+  const tail = m('cone', 0xffd23f, { p: [-1.15, 0, 0], r: [0, 0, -RZ], s: [0.38, 0.55, 0.14] });
+  g.add(tail);
+  g.add(m('cone', c, { p: [0.1, 0.78, 0], r: [0, 0, -0.5], s: [0.3, 0.45, 0.08] }));
+  eyes(g, 0.72, 0.18, 0.26);
+  g.userData.anim = { style: 'wiggle', tail };
+  return g;
+}
+
+function clownfish(c) {
+  const g = new THREE.Group();
+  g.add(m('sphere', c, { s: [0.85, 0.55, 0.3] }));
+  g.add(m('box', 0xf6f7f2, { p: [0.32, 0, 0], s: [0.16, 1.06, 0.64] }));
+  g.add(m('box', 0xf6f7f2, { p: [-0.32, 0, 0], s: [0.14, 0.9, 0.6] }));
+  const tail = m('cone', c, { p: [-0.95, 0, 0], r: [0, 0, -RZ], s: [0.3, 0.4, 0.12] });
+  g.add(tail);
+  eyes(g, 0.6, 0.14, 0.24, 0.06);
+  g.userData.anim = { style: 'wiggle', tail };
+  return g;
+}
+
+function tetra(c) {
+  const g = new THREE.Group();
+  g.add(m('capsule', c, { r: [0, 0, RZ], s: [0.13, 0.26, 0.13], o: { emissive: c, emissiveIntensity: 0.7 } }));
+  const tail = m('cone', 0xff5d73, { p: [-0.42, 0, 0], r: [0, 0, -RZ], s: [0.12, 0.16, 0.05] });
+  g.add(tail);
+  g.userData.anim = { style: 'wiggle', tail, rate: 2.2 };
+  return g;
+}
+
+function jellyfish(c) {
+  const g = new THREE.Group();
+  const dome = m('dome', c, { s: [0.8, 0.7, 0.8], o: { transparent: true, opacity: 0.5, emissive: c, emissiveIntensity: 0.5, side: THREE.DoubleSide } });
+  g.add(dome);
+  g.add(m('sphere', c, { p: [0, 0.18, 0], s: [0.3, 0.22, 0.3], o: { transparent: true, opacity: 0.85, emissive: c, emissiveIntensity: 0.9 } }));
+  const tentacles = [];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const t = m('cyl', c, {
+      p: [Math.cos(a) * 0.42, -0.6, Math.sin(a) * 0.42],
+      s: [0.025, 1.15, 0.025],
+      o: { transparent: true, opacity: 0.45 },
+    });
+    tentacles.push(t);
+    g.add(t);
+  }
+  g.userData.anim = { style: 'pulse', dome, tentacles };
+  return g;
+}
+
+function eel(c) {
+  const g = new THREE.Group();
+  const segments = [];
+  for (let i = 0; i < 8; i++) {
+    const k = 1 - i / 9;
+    const seg = m(i === 0 ? 'sphere' : 'capsule', c, {
+      p: [0.45 - i * 0.42, 0, 0],
+      r: [0, 0, RZ],
+      s: [0.17 * k + 0.04, i === 0 ? 0.2 : 0.16, 0.15 * k + 0.03],
+    });
+    segments.push(seg);
+    g.add(seg);
+  }
+  eyes(g, 0.62, 0.08, 0.12, 0.05);
+  g.userData.anim = { style: 'undulate', segments };
+  return g;
+}
+
+function seahorse(c) {
+  const g = new THREE.Group();
+  g.add(m('capsule', c, { p: [0, 0.1, 0], r: [0, 0, 0.25], s: [0.18, 0.28, 0.16] }));
+  g.add(m('sphere', c, { p: [0.12, 0.62, 0], s: [0.16, 0.18, 0.14] }));
+  g.add(m('cyl', c, { p: [0.34, 0.58, 0], r: [0, 0, RZ], s: [0.05, 0.3, 0.05] }));
+  g.add(m('torus', c, { p: [-0.02, -0.42, 0], r: [0, 0, -0.6], s: [0.16, 0.16, 0.16] }));
+  const fin = m('cone', 0xffe9a3, { p: [-0.22, 0.25, 0], r: [0, 0, -2.2], s: [0.14, 0.22, 0.05] });
+  g.add(fin);
+  g.userData.anim = { style: 'bob', fin };
+  return g;
+}
+
+function manta(c) {
+  const g = new THREE.Group();
+  g.add(m('sphere', c, { s: [0.85, 0.2, 0.5] }));
+  const wingGeo = new THREE.BufferGeometry();
+  wingGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+    0.6, 0, 0,   -0.55, 0, 0,   -0.1, 0.1, 1.65,
+  ]), 3));
+  wingGeo.computeVertexNormals();
+  const wmat = mat(c, { side: THREE.DoubleSide });
+  const wingL = new THREE.Mesh(wingGeo, wmat);
+  const wingR = new THREE.Mesh(wingGeo, wmat);
+  wingL.userData.ownGeo = true; // per-creature geometry; fish.js disposes it
+  wingR.scale.z = -1;
+  g.add(wingL, wingR);
+  const tail = m('cyl', c, { p: [-1.2, 0.05, 0], r: [0, 0, RZ], s: [0.03, 0.9, 0.03] });
+  g.add(tail);
+  g.userData.anim = { style: 'flap', wings: [wingL, wingR] };
+  return g;
+}
+
+function turtle(c) {
+  const g = new THREE.Group();
+  g.add(m('sphere', c, { s: [0.85, 0.42, 0.7] }));
+  g.add(m('sphere', 0xd9c79a, { p: [0, -0.18, 0], s: [0.78, 0.2, 0.62] }));
+  g.add(m('sphere', 0x9fb86e, { p: [0.95, -0.05, 0], s: [0.24, 0.2, 0.2] }));
+  const flippers = [];
+  for (const [x, z] of [[0.45, 0.62], [0.45, -0.62], [-0.5, 0.55], [-0.5, -0.55]]) {
+    const f = m('box', 0x9fb86e, { p: [x, -0.12, z], r: [0, z > 0 ? 0.5 : -0.5, 0.15], s: [0.5, 0.07, 0.26] });
+    flippers.push(f);
+    g.add(f);
+  }
+  g.userData.anim = { style: 'paddle', flippers };
+  return g;
+}
+
+function octopus(c) {
+  const g = new THREE.Group();
+  g.add(m('sphere', c, { p: [0, 0.3, 0], s: [0.62, 0.72, 0.62] }));
+  eyes(g, 0.42, 0.45, 0.24, 0.09);
+  const arms = [];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + 0.3;
+    const arm = m('cyl', c, {
+      p: [Math.cos(a) * 0.4, -0.35, Math.sin(a) * 0.4],
+      r: [Math.sin(a) * 0.5, 0, Math.cos(a) * -0.5],
+      s: [0.06, 1.0, 0.06],
+    });
+    arms.push(arm);
+    g.add(arm);
+  }
+  g.userData.anim = { style: 'tangle', arms };
+  return g;
+}
+
+function mackerel(c) {
+  const g = new THREE.Group();
+  g.add(m('capsule', c, { r: [0, 0, RZ], s: [0.3, 0.5, 0.22] }));
+  g.add(m('box', 0x4a6e8a, { p: [0, 0.18, 0], s: [1.1, 0.1, 0.18] }));
+  const tail = m('cone', c, { p: [-1.0, 0, 0], r: [0, 0, -RZ], s: [0.28, 0.4, 0.1] });
+  g.add(tail);
+  eyes(g, 0.72, 0.08, 0.2, 0.06);
+  g.userData.anim = { style: 'wiggle', tail };
+  return g;
+}
+
+function squid(c) {
+  const g = new THREE.Group();
+  g.add(m('cone', c, { p: [0.5, 0, 0], r: [0, 0, -RZ], s: [0.32, 1.3, 0.32] }));
+  g.add(m('cone', c, { p: [0.95, 0.22, 0], r: [0, 0, -2.2], s: [0.3, 0.4, 0.06] }));
+  g.add(m('cone', c, { p: [0.95, -0.22, 0], r: [0, 0, -0.9], s: [0.3, 0.4, 0.06] }));
+  eyes(g, -0.1, 0.12, 0.26, 0.08);
+  const tentacles = [];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const t = m('cyl', c, {
+      p: [-0.55, Math.cos(a) * 0.14, Math.sin(a) * 0.14],
+      r: [0, 0, RZ],
+      s: [0.04, 0.7, 0.04],
+    });
+    tentacles.push(t);
+    g.add(t);
+  }
+  g.userData.anim = { style: 'jet', tentacles };
+  return g;
+}
+
+function whaleShark(c) {
+  const g = new THREE.Group();
+  g.add(m('capsule', c, { r: [0, 0, RZ], s: [1.05, 1.6, 0.85] }));
+  g.add(m('capsule', 0xcfe8f5, { p: [0, -0.5, 0], r: [0, 0, RZ], s: [0.85, 1.45, 0.6] }));
+  const tail = m('cone', c, { p: [-2.15, 0.2, 0], r: [0, 0, -RZ], s: [0.16, 0.9, 1.1] });
+  g.add(tail);
+  g.add(m('cone', c, { p: [-0.2, 1.0, 0], r: [0, 0, -0.4], s: [0.5, 0.8, 0.12] }));
+  g.add(m('cone', c, { p: [0.4, -0.5, 0.9], r: [1.3, 0, -0.6], s: [0.5, 0.7, 0.1] }));
+  g.add(m('cone', c, { p: [0.4, -0.5, -0.9], r: [-1.3, 0, -0.6], s: [0.5, 0.7, 0.1] }));
+  eyes(g, 1.55, 0.1, 0.55, 0.08);
+  g.userData.anim = { style: 'wiggle', tail, rate: 0.45 };
+  return g;
+}
+
+function pufferfish(c) {
+  const g = new THREE.Group();
+  g.add(m('sphere', c, { s: [0.55, 0.5, 0.5] }));
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    g.add(m('cone', 0xfff3c4, {
+      p: [Math.cos(a) * 0.5, Math.sin(a) * 0.45, ((i % 3) - 1) * 0.2],
+      r: [0, 0, a - RZ],
+      s: [0.05, 0.22, 0.05],
+    }));
+  }
+  const tail = m('cone', c, { p: [-0.65, 0, 0], r: [0, 0, -RZ], s: [0.18, 0.25, 0.08] });
+  g.add(tail);
+  eyes(g, 0.4, 0.16, 0.3, 0.07);
+  g.userData.anim = { style: 'wiggle', tail, rate: 0.8 };
+  return g;
+}
+
+// ---- registry: traffic class -> species definition ----
+// depth = [yMin, yMax] band, scale = base size, speed = units/sec.
+
+export const SPECIES = {
+  https:    { css: '#38bdf8', hex: 0x38bdf8, creature: 'Reef tang',  label: 'HTTPS',           depth: [-2, 6],   scale: 1.0,  speed: 3.4, build: tang },
+  quic:     { css: '#f0a6ff', hex: 0xf0a6ff, creature: 'Jellyfish',  label: 'QUIC · HTTP/3',   depth: [3, 10],   scale: 1.0,  speed: 0.9, build: jellyfish },
+  http:     { css: '#ff924c', hex: 0xff924c, creature: 'Clownfish',  label: 'HTTP',            depth: [-4, 2],   scale: 0.9,  speed: 2.8, build: clownfish },
+  dns:      { css: '#2dffc4', hex: 0x2dffc4, creature: 'Neon tetra', label: 'DNS',             depth: [-1, 7],   scale: 0.9,  speed: 5.2, build: tetra },
+  local:    { css: '#ffd23f', hex: 0xffd23f, creature: 'Seahorse',   label: 'Local discovery', depth: [-9, -4],  scale: 1.0,  speed: 0.7, build: seahorse },
+  ssh:      { css: '#8ddf6f', hex: 0x8ddf6f, creature: 'Moray eel',  label: 'SSH',             depth: [-10, -6], scale: 1.0,  speed: 2.2, build: eel },
+  mail:     { css: '#8e9bff', hex: 0x8e9bff, creature: 'Manta ray',  label: 'Mail',            depth: [1, 8],    scale: 1.1,  speed: 2.4, build: manta },
+  ntp:      { css: '#b5e48c', hex: 0xb5e48c, creature: 'Sea turtle', label: 'NTP',             depth: [-6, 0],   scale: 1.0,  speed: 1.1, build: turtle },
+  vpn:      { css: '#c77dff', hex: 0xc77dff, creature: 'Octopus',    label: 'VPN · Tunnel',    depth: [-10, -5], scale: 1.0,  speed: 1.0, build: octopus },
+  icmp:     { css: '#ffe066', hex: 0xffe066, creature: 'Pufferfish', label: 'ICMP',            depth: [-4, 2],   scale: 0.9,  speed: 1.8, build: pufferfish },
+  bigflow:  { css: '#e8f4ff', hex: 0xbcd9ea, creature: 'Whale shark', label: 'Heavy transfer', depth: [-2, 5],   scale: 1.6,  speed: 1.6, build: whaleShark },
+  tcpOther: { css: '#9fb3c8', hex: 0x9fb3c8, creature: 'Mackerel',   label: 'Other TCP',       depth: [-3, 5],   scale: 0.85, speed: 3.0, build: mackerel },
+  udpOther: { css: '#ff6b9d', hex: 0xff6b9d, creature: 'Squid',      label: 'Other UDP',       depth: [-6, 3],   scale: 0.9,  speed: 2.6, build: squid },
+};
+
+export function buildCreature(cls) {
+  const def = SPECIES[cls] ?? SPECIES.tcpOther;
+  const group = def.build(def.hex);
+  group.userData.cls = cls;
+  return group;
+}

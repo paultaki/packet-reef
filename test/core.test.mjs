@@ -155,6 +155,37 @@ test('sustained heavy flow is promoted to bigflow (whale shark)', () => {
   assert.equal(snap.flows[0].cls, 'https');
 });
 
+test('QUIC socket rotation keeps one logical flow (and its rates)', () => {
+  const agg = new Aggregator({ bigflowBps: 1000 });
+  const udp = (localPort, bytesIn) => ({
+    proto: 'udp', family: 4,
+    local: { addr: '10.0.0.2', port: localPort },
+    remote: { addr: '104.16.1.1', port: 443 },
+    iface: 'en0', state: '',
+    bytesIn, bytesOut: 0,
+    key: `udp4 10.0.0.2:${localPort}<->104.16.1.1:443`,
+    proc: 'WebKit', pid: 9,
+  });
+  agg.ingest([udp(50001, 0)], 1000);
+  const s2 = agg.ingest([udp(50002, 2000)], 2000); // socket rotated
+  const s3 = agg.ingest([udp(50003, 2500)], 3000); // rotated again
+  assert.equal(s2.flows.length, 1, 'one logical flow despite rotation');
+  assert.equal(s2.flows[0].id, s3.flows[0].id, 'identity survives rotation');
+  assert.equal(s2.flows[0].inBps, 2000, 'new socket backlog counts');
+  assert.equal(s3.flows[0].inBps, 2500);
+  assert.equal(s2.flows[0].cls, 'quic');
+  // Overlapping sockets in one sample: deltas sum, no double counting.
+  const s4 = agg.ingest([udp(50003, 3000), udp(50004, 700)], 4000);
+  assert.equal(s4.flows[0].inBps, 1200); // 500 delta + 700 backlog
+});
+
+test('single overwhelming sample promotes to whale shark instantly', () => {
+  const agg = new Aggregator({ bigflowBps: 1000 });
+  agg.ingest([conn({ bytesIn: 0 })], 1000);
+  const snap = agg.ingest([conn({ bytesIn: 50_000 })], 2000);
+  assert.equal(snap.flows[0].cls, 'bigflow');
+});
+
 test('top processes ranked by combined rate', () => {
   const agg = new Aggregator();
   const a = conn();

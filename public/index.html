@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Packet Reef — your network, underwater</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="scene" aria-hidden="true"></div>
+
+  <header class="hud hud--title">
+    <h1>Packet <span>Reef</span></h1>
+    <p class="tagline">your network traffic, live underwater</p>
+  </header>
+
+  <div class="hud hud--status" id="status">
+    <span class="dot" data-state="connecting"></span>
+    <span class="status-text">connecting…</span>
+  </div>
+
+  <nav class="hud hud--legend" id="legend" aria-label="Traffic legend">
+    <h2>In the water</h2>
+    <ul id="legend-list"></ul>
+    <p class="legend-empty" hidden>ocean is quiet — no active flows</p>
+  </nav>
+
+  <aside class="hud hud--totals" id="totals">
+    <div class="rate rate--down" title="download"><i>▼</i><b id="rate-in">0 b/s</b></div>
+    <div class="rate rate--up" title="upload"><i>▲</i><b id="rate-out">0 b/s</b></div>
+    <div class="conns"><b id="conns">0</b> connections</div>
+  </aside>
+
+  <aside class="hud hud--top" id="top-talkers">
+    <h2>Top talkers</h2>
+    <ul id="top-list"></ul>
+  </aside>
+
+  <footer class="hud hud--hint">
+    every creature is a real connection · size = live throughput ·
+    swims <span class="dir">→</span> downloading, <span class="dir">←</span> uploading
+  </footer>
+
+  <noscript><p class="noscript">Packet Reef needs JavaScript + WebGL.</p></noscript>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
