@@ -4,11 +4,13 @@
 
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, access } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSampleParser } from './lib/nettop.mjs';
 import { Aggregator } from './lib/aggregate.mjs';
+import { parseIcmpLine, IcmpTracker, mergeIcmp } from './lib/icmp.mjs';
 
 const PORT = Number(process.env.PORT ?? 7333);
 const PUBLIC_DIR = resolve(fileURLToPath(new URL('./public', import.meta.url)));
@@ -25,6 +27,8 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
+  '.mp3': 'audio/mpeg',
 };
 
 const clients = new Set();
@@ -53,7 +57,8 @@ function startCapture() {
       captureStatus = { state: 'live', mode: 'nettop' };
       broadcast('status', captureStatus);
     }
-    lastSnapshot = aggregator.ingest(rows, Date.now());
+    const ts = Date.now();
+    lastSnapshot = mergeIcmp(aggregator.ingest(rows, ts), icmp.drain(ts));
     broadcast('sample', lastSnapshot);
   });
 
@@ -78,6 +83,37 @@ function startCapture() {
   child.on('error', (err) => {
     console.error('[capture] failed to spawn nettop:', err.message);
   });
+}
+
+// Optional ICMP sidecar: only possible when /dev/bpf is readable (e.g.
+// Wireshark's ChmodBPF is installed). Without it, pings simply stay
+// invisible — same as nettop — and the pufferfish waits.
+const icmp = new IcmpTracker();
+
+async function startIcmpCapture() {
+  try {
+    await access('/dev/bpf0', fsConstants.R_OK);
+  } catch {
+    console.log('[capture] /dev/bpf not readable — ICMP (pufferfish) disabled; install ChmodBPF to enable');
+    return;
+  }
+  const child = spawn('/usr/sbin/tcpdump', ['-nn', '-q', '-l', 'icmp or icmp6'], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  let buf = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    buf += chunk;
+    let nl;
+    while ((nl = buf.indexOf('\n')) !== -1) {
+      icmp.note(parseIcmpLine(buf.slice(0, nl)), Date.now());
+      buf = buf.slice(nl + 1);
+    }
+  });
+  child.on('exit', (code) => {
+    console.error(`[capture] icmp tcpdump exited (${code}); not retrying`);
+  });
+  console.log('[capture] ICMP capture live — pufferfish enabled');
 }
 
 async function serveStatic(req, res) {
@@ -134,4 +170,5 @@ setInterval(() => {
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Packet Reef swimming at http://localhost:${PORT}`);
   startCapture();
+  startIcmpCapture();
 });

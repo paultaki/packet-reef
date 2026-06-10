@@ -4,7 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Packet Reef — your network, underwater</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🐠</text></svg>" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta name="theme-color" content="#06212f" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
@@ -29,9 +31,10 @@
     <p class="tagline">your network traffic, live underwater</p>
   </header>
 
-  <div class="hud hud--status" id="status">
+  <div class="hud hud--status" id="status" role="status" aria-live="polite">
     <span class="dot" data-state="connecting"></span>
     <span class="status-text">connecting…</span>
+    <button id="sound-toggle" aria-label="Toggle sound" title="underwater ambience" data-on="false">🔇</button>
   </div>
 
   <nav class="hud hud--legend" id="legend" aria-label="Traffic legend">
@@ -41,10 +44,36 @@
   </nav>
 
   <aside class="hud hud--totals" id="totals">
-    <div class="rate rate--down" title="download"><i>▼</i><b id="rate-in">0 b/s</b></div>
-    <div class="rate rate--up" title="upload"><i>▲</i><b id="rate-out">0 b/s</b></div>
-    <div class="conns"><b id="conns">0</b> connections</div>
+    <div class="totals-row">
+      <div class="rate rate--down" title="download"><i>▼</i><b id="rate-in">0 b/s</b></div>
+      <div class="rate rate--up" title="upload"><i>▲</i><b id="rate-out">0 b/s</b></div>
+      <div class="conns"><b id="conns">0</b> connections</div>
+    </div>
+    <canvas id="tide" width="248" height="36" title="last 2 minutes, by traffic type"></canvas>
   </aside>
+
+  <aside class="hud hud--inspector" id="inspector" hidden>
+    <header>
+      <span class="legend-swatch" id="insp-swatch"></span>
+      <div class="insp-title">
+        <b id="insp-creature"></b>
+        <small id="insp-class"></small>
+      </div>
+      <button id="insp-close" aria-label="Close inspector">×</button>
+    </header>
+    <dl>
+      <div><dt>app</dt><dd id="insp-proc"></dd></div>
+      <div><dt>remote</dt><dd id="insp-remote"></dd></div>
+    </dl>
+    <canvas id="insp-spark" width="232" height="44"></canvas>
+    <div class="insp-rates">
+      <span class="rate--down"><i>▼</i> <b id="insp-in"></b></span>
+      <span class="rate--up"><i>▲</i> <b id="insp-out"></b></span>
+      <span id="insp-state" data-live="live">live</span>
+    </div>
+  </aside>
+
+  <div id="hover-chip" hidden></div>
 
   <aside class="hud hud--top" id="top-talkers">
     <h2>Top talkers</h2>
@@ -53,7 +82,8 @@
 
   <footer class="hud hud--hint">
     every creature is a real connection · size = live throughput ·
-    swims <span class="dir">→</span> downloading, <span class="dir">←</span> uploading
+    swims <span class="dir">→</span> downloading, <span class="dir">←</span> uploading ·
+    click a creature to identify it · <kbd>H</kbd> hides the HUD
   </footer>
 
   <noscript><p class="noscript">Packet Reef needs JavaScript + WebGL.</p></noscript>

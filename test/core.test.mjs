@@ -202,3 +202,61 @@ test('flow ids are stable', () => {
   assert.equal(flowId('abc'), flowId('abc'));
   assert.notEqual(flowId('abc'), flowId('abd'));
 });
+
+// ---------- listeners (coral) ----------
+
+test('listening sockets become coral, dedupe v4/v6, and erode when gone', () => {
+  const agg = new Aggregator();
+  const listen = (proto, family, port) => ({
+    proto, family,
+    local: { addr: family === 6 ? '::1' : '127.0.0.1', port },
+    remote: { addr: '*', port: null },
+    iface: 'lo0', state: 'Listen',
+    bytesIn: null, bytesOut: null,
+    key: `${proto}${family} listen:${port}`,
+    proc: 'node', pid: 7,
+  });
+  let snap = agg.ingest([listen('tcp', 4, 7333), listen('tcp', 6, 7333)], 1000);
+  assert.deepEqual(snap.listeners, [{ proc: 'node', port: 7333 }]);
+  // Still present (lastSeen within 30s window) even if missing one sample.
+  snap = agg.ingest([], 11_000);
+  assert.equal(snap.listeners.length, 1);
+  snap = agg.ingest([], 42_000);
+  assert.equal(snap.listeners.length, 0);
+});
+
+// ---------- icmp ----------
+
+test('parses tcpdump icmp lines and tracks ping pairs', async () => {
+  const { parseIcmpLine, IcmpTracker, mergeIcmp } = await import('../lib/icmp.mjs');
+  const req = parseIcmpLine(
+    '12:00:00.000001 IP 192.168.50.187 > 8.8.8.8: ICMP echo request, id 7, seq 1, length 64'
+  );
+  assert.equal(req.kind, 'request');
+  assert.equal(req.dst, '8.8.8.8');
+  assert.equal(req.bytes, 92);
+  assert.equal(parseIcmpLine('garbage line'), null);
+
+  const tracker = new IcmpTracker();
+  tracker.note(req, 1000);
+  tracker.note(parseIcmpLine(
+    '12:00:00.010 IP 8.8.8.8 > 192.168.50.187: ICMP echo reply, id 7, seq 1, length 64'
+  ), 1010);
+  const flows = tracker.drain(2000, 1);
+  assert.equal(flows.length, 1);
+  assert.equal(flows[0].cls, 'icmp');
+  assert.equal(flows[0].outBps, 92);
+  assert.equal(flows[0].inBps, 92);
+
+  const base = {
+    totals: { inBps: 10, outBps: 10, conns: 1 },
+    classes: { https: { inBps: 10, outBps: 10, flows: 1 } },
+    flows: [{ id: 'x' }],
+  };
+  const merged = mergeIcmp(base, flows);
+  assert.equal(merged.classes.icmp.flows, 1);
+  assert.equal(merged.totals.inBps, 102);
+  assert.equal(merged.flows.length, 2);
+  // No icmp traffic -> snapshot passes through untouched.
+  assert.equal(mergeIcmp(base, []), base);
+});

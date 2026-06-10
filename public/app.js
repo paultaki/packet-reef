@@ -3,14 +3,20 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildOcean } from './ocean.js';
+import { buildWaterSurface } from './water.js';
+import { createPipeline } from './effects.js';
+import { createFx } from './fx.js';
 import { Reef } from './fish.js';
 import { createHud } from './hud.js';
+import { createInteraction } from './interact.js';
+import { createAudio } from './audio.js';
 
 const mount = document.getElementById('scene');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+// Bloom renders the scene twice-ish; 1.5 is the sweet spot for retina.
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 mount.appendChild(renderer.domElement);
@@ -30,8 +36,32 @@ controls.maxPolarAngle = Math.PI * 0.62;
 controls.minPolarAngle = Math.PI * 0.3;
 
 const ocean = buildOcean(scene);
-const reef = new Reef(scene);
+const water = buildWaterSurface(scene);
+const fx = createFx(scene);
+const reef = new Reef(scene, fx);
 const hud = createHud();
+const pipeline = createPipeline(renderer, scene, camera, (level) => {
+  console.info(`[reef] performance mode ${level} engaged`);
+  hud.setPerf(level);
+});
+
+// Per-flow rate history for the inspector sparkline (last 60 samples).
+const histories = new Map();
+const audio = createAudio();
+const interact = createInteraction({
+  camera, controls, reef, histories, renderer,
+  onSelect: () => audio.ping(),
+});
+
+const soundBtn = document.getElementById('sound-toggle');
+soundBtn.addEventListener('click', async () => {
+  await audio.toggle();
+  soundBtn.dataset.on = String(audio.isOn());
+  soundBtn.textContent = audio.isOn() ? '🔊' : '🔇';
+});
+
+// A whale call greets each newly-promoted heavy transfer.
+let knownWhales = new Set();
 
 let lastInteraction = 0;
 controls.addEventListener('start', () => { lastInteraction = performance.now(); });
@@ -44,7 +74,30 @@ const events = new EventSource('/events');
 events.addEventListener('sample', (e) => {
   lastSnapshot = JSON.parse(e.data);
   reef.applySnapshot(lastSnapshot);
+  reef.applyListeners(lastSnapshot.listeners);
   hud.update(lastSnapshot);
+
+  const live = new Set();
+  for (const flow of lastSnapshot.flows) {
+    live.add(flow.id);
+    const h = histories.get(flow.id) ?? [];
+    h.push({ in: flow.inBps, out: flow.outBps });
+    if (h.length > 60) h.shift();
+    histories.set(flow.id, h);
+  }
+  for (const id of histories.keys()) {
+    // Keep history while a fading creature is still on screen (inspector
+    // linger); drop it once the reef has fully let go.
+    if (!live.has(id) && !reef.creatures.has(id)) histories.delete(id);
+  }
+
+  const whales = new Set(lastSnapshot.flows.filter((f) => f.cls === 'bigflow').map((f) => f.id));
+  for (const id of whales) {
+    if (!knownWhales.has(id)) { audio.whale(); break; }
+  }
+  knownWhales = whales;
+
+  interact.onSample();
 });
 events.addEventListener('status', (e) => hud.setStatus(JSON.parse(e.data)));
 events.onerror = () => hud.setStatus({ state: 'reconnecting' });
@@ -55,12 +108,14 @@ window.__reef = {
   get snapshot() { return lastSnapshot; },
   population: () => reef.population(),
   creatures: () => reef.creatures.size,
+  corals: () => reef.corals?.size ?? 0,
 };
 
 // ---- loop ----
 
 let last = performance.now();
 let t = 0;
+let rafLive = true;
 
 function frame() {
   const now = performance.now();
@@ -71,16 +126,19 @@ function frame() {
   reef.motion = motion;
 
   ocean.update(dt, t, motion);
+  water.update(t, camera);
   reef.update(dt, t);
+  fx.update(dt, camera);
+  interact.update(dt);
 
   // Gentle cinematic sway when the user isn't driving the camera.
-  if (!reduced.matches && performance.now() - lastInteraction > 4000) {
+  if (!reduced.matches && !interact.isFollowing() && performance.now() - lastInteraction > 4000) {
     camera.position.x += (Math.sin(t * 0.1) * 2.4 - camera.position.x) * dt * 0.3;
     camera.position.y += (1.5 + Math.sin(t * 0.07) * 1.1 - camera.position.y) * dt * 0.3;
   }
   controls.update();
-  renderer.render(scene, camera);
-  requestAnimationFrame(frame);
+  pipeline.render(dt);
+  if (rafLive) requestAnimationFrame(frame);
 }
 frame();
 
@@ -88,4 +146,16 @@ addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  pipeline.resize(innerWidth, innerHeight);
+});
+
+// Battery + sanity: stop rendering entirely while the tab is hidden.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    rafLive = false;
+  } else if (!rafLive) {
+    rafLive = true;
+    last = performance.now();
+    frame();
+  }
 });

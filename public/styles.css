@@ -3,7 +3,7 @@
 :root {
   --ink: oklch(96% 0.02 220);
   --ink-dim: oklch(78% 0.04 220);
-  --ink-faint: oklch(62% 0.05 225);
+  --ink-faint: oklch(71% 0.05 225);
   --abyss: oklch(18% 0.05 235);
   --card: color-mix(in oklab, oklch(24% 0.06 230) 68%, transparent);
   --hairline: oklch(80% 0.08 220 / 0.16);
@@ -96,6 +96,19 @@ html, body {
 .dot[data-state='reconnecting'] { background: oklch(80% 0.16 75); }
 @keyframes pulse { 50% { opacity: 0.45; } }
 
+#sound-toggle {
+  background: none; border: none;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 2px 4px;
+  margin-left: 2px;
+  border-radius: 6px;
+  filter: grayscale(0.4);
+  transition: filter 0.2s ease, transform 0.15s ease;
+}
+#sound-toggle:hover { transform: scale(1.15); filter: none; }
+#sound-toggle[data-on='true'] { filter: none; }
+
 /* legend */
 .hud--legend {
   top: clamp(86px, 12vh, 120px); left: 18px;
@@ -167,6 +180,127 @@ html, body {
   flex-shrink: 0;
 }
 
+/* legend filter states */
+.hud--legend li {
+  cursor: pointer;
+  transition: opacity 0.25s ease, transform 0.25s ease, background 0.15s ease;
+  border-radius: 8px;
+}
+.hud--legend li:hover { background: oklch(80% 0.08 220 / 0.07); }
+.hud--legend li:focus-visible {
+  outline: 1.5px solid oklch(83% 0.11 200 / 0.7);
+  outline-offset: 1px;
+}
+.hud--legend li.solo {
+  background: oklch(80% 0.1 210 / 0.12);
+  box-shadow: inset 2px 0 0 oklch(83% 0.11 200);
+}
+.hud--legend li.entering { opacity: 0; transform: translateX(-8px); }
+.hud--legend li.leaving { opacity: 0; transform: translateX(-8px); pointer-events: none; }
+
+/* tide chart */
+#tide {
+  display: block;
+  margin-top: 8px;
+  width: 100%;
+  opacity: 0.9;
+  border-top: 1px solid oklch(80% 0.08 220 / 0.1);
+  padding-top: 6px;
+}
+.totals-row { display: flex; align-items: baseline; gap: 18px; }
+
+/* inspector card */
+.hud--inspector {
+  top: 64px; right: 18px;
+  width: 264px;
+  animation: card-in 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes card-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+}
+.hud--inspector header {
+  display: flex; align-items: center; gap: 10px;
+  margin-bottom: 10px;
+}
+.insp-title { flex: 1; min-width: 0; }
+.insp-title b { display: block; font-size: 15px; }
+.insp-title small {
+  color: var(--ink-faint);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+#insp-close {
+  background: none; border: none;
+  color: var(--ink-faint);
+  font-size: 18px; line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+#insp-close:hover { color: var(--ink); background: oklch(80% 0.08 220 / 0.1); }
+.hud--inspector dl {
+  margin: 0 0 10px;
+  display: grid; gap: 4px;
+  font-size: 12.5px;
+}
+.hud--inspector dl div { display: flex; gap: 8px; }
+.hud--inspector dt {
+  color: var(--ink-faint);
+  width: 52px; flex-shrink: 0;
+  text-transform: uppercase;
+  font-size: 10px; letter-spacing: 0.1em;
+  line-height: 1.7;
+}
+.hud--inspector dd {
+  margin: 0;
+  font-family: var(--font-num);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+#insp-spark { display: block; width: 100%; margin-bottom: 8px; }
+.insp-rates {
+  display: flex; gap: 14px; align-items: baseline;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.insp-rates i { font-style: normal; font-size: 9px; }
+.insp-rates b { font-family: var(--font-num); font-weight: 600; }
+#insp-state {
+  margin-left: auto;
+  font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase;
+  color: oklch(80% 0.19 155);
+}
+#insp-state[data-live='closed'] { color: oklch(78% 0.14 60); }
+
+/* hover identification chip */
+#hover-chip {
+  position: fixed;
+  top: 0; left: 0;
+  z-index: 5;
+  pointer-events: none;
+  background: color-mix(in oklab, oklch(20% 0.05 230) 88%, transparent);
+  border: 1px solid var(--hairline);
+  border-left: 3px solid var(--chip-color, #fff);
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+}
+
+/* photo mode (H) */
+body.photo .hud, body.photo #hover-chip { opacity: 0 !important; pointer-events: none !important; }
+.hud { transition: opacity 0.4s ease; }
+
+kbd {
+  font-family: var(--font-num);
+  font-size: 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+
 /* hint footer */
 .hud--hint {
   bottom: 18px; left: 50%; transform: translateX(-50%);
@@ -184,9 +318,39 @@ html, body {
   position: fixed; inset: 40% 0 auto; text-align: center;
 }
 
+@media (max-width: 1200px) {
+  .hud--hint { display: none; }
+}
 @media (max-width: 900px) {
-  .hud--hint, .hud--top { display: none; }
+  .hud--top { display: none; }
   .hud--legend { width: 200px; }
+}
+
+/* Phone: aquarium-first. Compact chips, inspector as bottom sheet. */
+@media (max-width: 640px) {
+  .hud--title h1 { font-size: 19px; }
+  .hud--title .tagline { display: none; }
+  .hud--legend {
+    top: auto; bottom: 86px; left: 12px; right: 12px;
+    width: auto; max-height: 132px;
+    padding: 8px 10px;
+  }
+  .hud--legend h2 { display: none; }
+  .hud--legend li { padding: 4px 2px; font-size: 11.5px; }
+  .hud--totals {
+    left: 12px; right: 12px; bottom: 12px;
+    justify-content: space-between;
+  }
+  #tide { display: none; }
+  .hud--inspector {
+    top: auto; bottom: 86px; left: 12px; right: 12px;
+    width: auto;
+    animation-name: sheet-in;
+  }
+  @keyframes sheet-in {
+    from { opacity: 0; transform: translateY(12px); }
+  }
+  #hover-chip { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

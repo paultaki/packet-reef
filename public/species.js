@@ -22,12 +22,35 @@ function geo(kind) {
   return GEO.get(kind);
 }
 
+// Materials are cached PER SPECIES so the legend can spotlight one class
+// (dim every other species) without cloning anything at runtime.
 const MATS = new Map();
+const SPECIES_MATS = new Map(); // cls -> [{ material, base }]
+let currentCls = 'shared';
+
+// Fresnel rim: a cool backlit edge that lifts creatures off the deep water.
+// Injected after normal_fragment so it works with flat-shaded normals.
+function addRim(material, colorHex) {
+  const rim = new THREE.Color(colorHex).lerp(new THREE.Color(0xbfe9ff), 0.6);
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uRimColor = { value: rim };
+    shader.fragmentShader = ('uniform vec3 uRimColor;\n' + shader.fragmentShader).replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+      {
+        float fres = pow(1.0 - saturate(dot(normalize(normal), normalize(vViewPosition))), 3.0);
+        totalEmissiveRadiance += uRimColor * fres * 0.45;
+      }`
+    );
+  };
+}
+
 function mat(color, opts = {}) {
-  const key = `${color}|${opts.transparent ? opts.opacity : 1}|${opts.emissive ?? 0}`;
+  const key = `${currentCls}|${color}|${opts.transparent ? opts.opacity : 1}|${opts.emissive ?? 0}|${opts.mapName ?? ''}`;
   if (!MATS.has(key)) {
-    MATS.set(key, new THREE.MeshStandardMaterial({
+    const material = new THREE.MeshStandardMaterial({
       color,
+      map: opts.map ?? null,
       flatShading: true,
       roughness: 0.65,
       metalness: 0.05,
@@ -37,9 +60,35 @@ function mat(color, opts = {}) {
       opacity: opts.opacity ?? 1,
       side: opts.side ?? THREE.FrontSide,
       depthWrite: opts.transparent ? false : true,
-    }));
+    });
+    addRim(material, color);
+    MATS.set(key, material);
+    if (!SPECIES_MATS.has(currentCls)) SPECIES_MATS.set(currentCls, []);
+    SPECIES_MATS.get(currentCls).push({
+      material,
+      base: {
+        transparent: material.transparent,
+        opacity: material.opacity,
+        depthWrite: material.depthWrite,
+      },
+    });
   }
   return MATS.get(key);
+}
+
+/**
+ * Spotlight: pass a Set of class ids to keep vivid (everything else fades
+ * to a ghost), or null to restore the whole reef.
+ */
+export function setSpotlight(active) {
+  for (const [cls, entries] of SPECIES_MATS) {
+    const on = !active || active.has(cls);
+    for (const { material, base } of entries) {
+      material.transparent = on ? base.transparent : true;
+      material.opacity = on ? base.opacity : 0.08;
+      material.depthWrite = on ? base.depthWrite : false;
+    }
+  }
 }
 
 function m(kind, color, { p = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], o = {} } = {}) {
@@ -227,9 +276,37 @@ function squid(c) {
   return g;
 }
 
+// Whale sharks earn a procedural spot pattern — their signature.
+let spotsTex = null;
+function spotsTexture() {
+  if (spotsTex) return spotsTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#7e9fb4';
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.fillStyle = 'rgba(220, 238, 248, 0.8)';
+  for (let row = 0; row < 10; row++) {
+    for (let col = 0; col < 10; col++) {
+      const x = col * 13 + (row % 2 ? 6 : 0) + 3;
+      const y = row * 13 + 5;
+      ctx.beginPath();
+      ctx.arc(x, y, 1.5 + ((row * 7 + col * 3) % 3) * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  spotsTex = new THREE.CanvasTexture(c);
+  spotsTex.wrapS = spotsTex.wrapT = THREE.RepeatWrapping;
+  spotsTex.repeat.set(4, 3);
+  return spotsTex;
+}
+
 function whaleShark(c) {
   const g = new THREE.Group();
-  g.add(m('capsule', c, { r: [0, 0, RZ], s: [1.05, 1.6, 0.85] }));
+  g.add(m('capsule', 0xa8c4d6, {
+    r: [0, 0, RZ], s: [1.05, 1.6, 0.85],
+    o: { map: spotsTexture(), mapName: 'spots' },
+  }));
   g.add(m('capsule', 0xcfe8f5, { p: [0, -0.5, 0], r: [0, 0, RZ], s: [0.85, 1.45, 0.6] }));
   const tail = m('cone', c, { p: [-2.15, 0.2, 0], r: [0, 0, -RZ], s: [0.16, 0.9, 1.1] });
   g.add(tail);
@@ -238,6 +315,26 @@ function whaleShark(c) {
   g.add(m('cone', c, { p: [0.4, -0.5, -0.9], r: [-1.3, 0, -0.6], s: [0.5, 0.7, 0.1] }));
   eyes(g, 1.55, 0.1, 0.55, 0.08);
   g.userData.anim = { style: 'wiggle', tail, rate: 0.45 };
+  return g;
+}
+
+// Coral marks a listening port — a server rooted to the sea floor.
+function coral(c) {
+  const g = new THREE.Group();
+  const branches = 4 + Math.floor(Math.random() * 3);
+  for (let i = 0; i < branches; i++) {
+    const a = (i / branches) * Math.PI * 2 + Math.random() * 0.6;
+    const h = 0.7 + Math.random() * 0.9;
+    const lean = 0.15 + Math.random() * 0.3;
+    g.add(m('cone', c, {
+      p: [Math.cos(a) * 0.28, h / 2, Math.sin(a) * 0.28],
+      r: [Math.sin(a) * lean, 0, -Math.cos(a) * lean],
+      s: [0.1 + Math.random() * 0.06, h, 0.1 + Math.random() * 0.06],
+      o: { emissive: c, emissiveIntensity: 0.18 },
+    }));
+  }
+  g.add(m('sphere', 0xffc9a3, { p: [0, 0.16, 0], s: [0.34, 0.2, 0.34] }));
+  g.userData.anim = { style: 'coral' };
   return g;
 }
 
@@ -276,11 +373,14 @@ export const SPECIES = {
   bigflow:  { css: '#e8f4ff', hex: 0xbcd9ea, creature: 'Whale shark', label: 'Heavy transfer', depth: [-2, 5],   scale: 1.6,  speed: 1.6, build: whaleShark },
   tcpOther: { css: '#9fb3c8', hex: 0x9fb3c8, creature: 'Mackerel',   label: 'Other TCP',       depth: [-3, 5],   scale: 0.85, speed: 3.0, build: mackerel },
   udpOther: { css: '#ff6b9d', hex: 0xff6b9d, creature: 'Squid',      label: 'Other UDP',       depth: [-6, 3],   scale: 0.9,  speed: 2.6, build: squid },
+  listener: { css: '#ff9e7d', hex: 0xff8a66, creature: 'Coral',      label: 'Listening port',  depth: [-12, -12], scale: 1.0, speed: 0,   build: coral },
 };
 
 export function buildCreature(cls) {
   const def = SPECIES[cls] ?? SPECIES.tcpOther;
+  currentCls = cls; // scopes material caching/registration to this species
   const group = def.build(def.hex);
+  currentCls = 'shared';
   group.userData.cls = cls;
   return group;
 }

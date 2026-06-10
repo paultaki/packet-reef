@@ -42,7 +42,8 @@ function sizeFactor(bps) {
 }
 
 class Creature {
-  constructor(flow, scene) {
+  constructor(flow, scene, fx) {
+    this.fx = fx;
     this.id = flow.id;
     this.cls = flow.cls;
     this.def = SPECIES[flow.cls] ?? SPECIES.tcpOther;
@@ -57,6 +58,7 @@ class Creature {
     this.dead = false;
     this.targetScale = this.def.scale;
 
+    this.group.userData.creature = this; // raycast → creature lookup
     this.updateFromFlow(flow);
     const [yLo, yHi] = this.def.depth;
     const x = this.dir >= 0 ? rand(-BOUNDS_X, -BOUNDS_X * 0.45) : rand(BOUNDS_X * 0.45, BOUNDS_X);
@@ -79,9 +81,15 @@ class Creature {
       this.group.add(this.tag);
     }
     scene.add(this.group);
+
+    // Arrival: a soft ripple in the water where the new flow appeared.
+    const def = SPECIES[flow.cls] ?? SPECIES.tcpOther;
+    fx?.ripple(this.group.position, def.hex);
+    fx?.emitBubbles(this.group.position, 3, { spread: 0.5 });
   }
 
   updateFromFlow(flow) {
+    this.flow = flow; // kept for the inspector
     this.bps = flow.inBps + flow.outBps;
     // Direction of the creature = dominant direction of the flow right now.
     if (flow.inBps > flow.outBps * 1.3) this.dir = 1;
@@ -90,7 +98,10 @@ class Creature {
     this.targetScale = this.def.scale * sizeFactor(this.bps);
   }
 
-  die() { this.dying = true; }
+  die() {
+    if (!this.dying) this.fx?.emitBubbles(this.group.position, 5, { spread: 0.4 });
+    this.dying = true;
+  }
 
   // Per-species idle animation; returns a speed multiplier (squid jets).
   animate(dt, t) {
@@ -150,7 +161,38 @@ class Creature {
     return 1;
   }
 
-  update(dt, t, centroid, motion) {
+  // Boids: blend the truthful direction bias (download/upload) with
+  // alignment + separation from same-species flockmates so schools turn
+  // together instead of merely clumping.
+  flockYaw(t, mates) {
+    const g = this.group;
+    const meander = this.wanderBase + Math.sin(t * 0.1 + this.phase) * 1.5;
+    let vx = this.dir === 1 ? 2.4 : this.dir === -1 ? -2.4 : Math.cos(meander) * 0.9;
+    let vz = this.dir === 0 ? -Math.sin(meander) * 0.9 : 0;
+
+    let ax = 0, az = 0, sx = 0, sz = 0, n = 0;
+    for (const o of mates) {
+      if (o === this || o.dying) continue;
+      const dx = o.group.position.x - g.position.x;
+      const dz = o.group.position.z - g.position.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > 30) continue;
+      ax += Math.cos(o.yaw);
+      az += -Math.sin(o.yaw);
+      n++;
+      if (d2 < 2.4 && d2 > 1e-4) {
+        sx -= dx / d2;
+        sz -= dz / d2;
+      }
+    }
+    if (n) {
+      vx += (ax / n) * 1.1 + sx * 0.85;
+      vz += (az / n) * 1.1 + sz * 0.85;
+    }
+    return Math.atan2(-vz, vx);
+  }
+
+  update(dt, t, centroid, motion, mates) {
     const g = this.group;
 
     if (this.dying) {
@@ -164,11 +206,14 @@ class Creature {
     const scl = THREE.MathUtils.lerp(g.scale.x, this.targetScale, dt * 2.5);
     g.scale.setScalar(Math.max(0.01, scl));
 
-    // Heading: downloads → +x, uploads → -x, balanced flows meander.
-    const targetYaw = this.dir === 1 ? 0
+    // Heading: downloads → +x, uploads → -x, balanced flows meander —
+    // schooling species also flock (alignment + separation).
+    const schools = SCHOOLING[this.cls] && mates && mates.length > 1;
+    const targetYaw = schools ? this.flockYaw(t, mates)
+      : this.dir === 1 ? 0
       : this.dir === -1 ? Math.PI
       : this.wanderBase + Math.sin(t * 0.1 + this.phase) * 1.5;
-    this.yaw = lerpAngle(this.yaw, targetYaw, dt * 1.6);
+    this.yaw = lerpAngle(this.yaw, targetYaw, dt * (schools ? 2.3 : 1.6));
     g.rotation.y = this.yaw;
 
     // Activity makes a creature visibly faster (capped at ~2x).
@@ -177,10 +222,39 @@ class Creature {
     g.position.x += Math.cos(this.yaw) * speed * dt;
     g.position.z += -Math.sin(this.yaw) * speed * 0.55 * dt;
 
+    // Wake bubbles behind heavy movers (and always behind the whale).
+    if (this.cls === 'bigflow' || this.bps > 150_000) {
+      this.wakeAcc = (this.wakeAcc ?? 0) + dt;
+      if (this.wakeAcc > 0.14) {
+        this.wakeAcc = 0;
+        const back = 1.1 * g.scale.x;
+        this.fx?.emitBubbles({
+          x: g.position.x - Math.cos(this.yaw) * back,
+          y: g.position.y + 0.2,
+          z: g.position.z + Math.sin(this.yaw) * back,
+        }, 1, { spread: 0.18, rise: 1.1, sizeMul: this.cls === 'bigflow' ? 1.6 : 0.8 });
+      }
+    }
+
+    // Sea turtles surface for air now and then (NTP keeps time; turtles
+    // keep breathing schedules).
+    if (this.cls === 'ntp') {
+      this.breath = (this.breath ?? rand(20, 50)) - dt;
+      if (this.breath <= 0) this.surfacing = true;
+      if (this.surfacing) {
+        g.position.y += (13.4 - g.position.y) * dt * 0.5;
+        if (g.position.y > 12.6) {
+          this.fx?.emitBubbles(g.position, 8, { rise: 2.4, spread: 0.6 });
+          this.surfacing = false;
+          this.breath = rand(45, 90);
+        }
+      }
+    }
+
     // Depth band + gentle bob.
     const [yLo, yHi] = this.def.depth;
     g.position.y += Math.sin(t * 0.7 + this.phase) * 0.25 * dt;
-    if (g.position.y < yLo || g.position.y > yHi) {
+    if (!this.surfacing && (g.position.y < yLo || g.position.y > yHi)) {
       g.position.y = THREE.MathUtils.lerp(g.position.y, (yLo + yHi) / 2, dt * 0.8);
     }
     g.position.z = clamp(g.position.z, Z_RANGE[0], Z_RANGE[1]);
@@ -220,10 +294,12 @@ class Creature {
 }
 
 export class Reef {
-  constructor(scene) {
+  constructor(scene, fx) {
     this.scene = scene;
+    this.fx = fx;
     this.creatures = new Map();
     this.centroids = new Map();
+    this.flocks = new Map();
     this.motion = 1; // reduced-motion sets this to ~0.35
   }
 
@@ -242,7 +318,7 @@ export class Reef {
       if (current) {
         current.updateFromFlow(flow);
       } else if (this.creatures.size < CAP) {
-        this.creatures.set(flow.id, new Creature(flow, this.scene));
+        this.creatures.set(flow.id, new Creature(flow, this.scene, this.fx));
       }
     }
     for (const [id, c] of this.creatures) {
@@ -251,13 +327,16 @@ export class Reef {
   }
 
   update(dt, t) {
-    // Class centroids for schooling.
+    // Class centroids + flock rosters for schooling species.
     const sums = new Map();
+    this.flocks.clear();
     for (const c of this.creatures.values()) {
       if (c.dying || !(c.cls in SCHOOLING)) continue;
       const e = sums.get(c.cls) ?? { x: 0, y: 0, z: 0, n: 0 };
       e.x += c.group.position.x; e.y += c.group.position.y; e.z += c.group.position.z; e.n++;
       sums.set(c.cls, e);
+      if (!this.flocks.has(c.cls)) this.flocks.set(c.cls, []);
+      this.flocks.get(c.cls).push(c);
     }
     this.centroids.clear();
     for (const [cls, e] of sums) {
@@ -266,12 +345,59 @@ export class Reef {
 
     const dead = [];
     for (const [id, c] of this.creatures) {
-      c.update(dt, t, this.centroids.get(c.cls), this.motion);
+      c.update(dt, t, this.centroids.get(c.cls), this.motion, this.flocks.get(c.cls));
       if (c.dead) dead.push(id);
     }
     for (const id of dead) {
       this.creatures.get(id).dispose(this.scene);
       this.creatures.delete(id);
+    }
+
+    // Coral breathes gently.
+    if (this.corals) {
+      for (const coral of this.corals.values()) {
+        coral.group.scale.setScalar(1 + Math.sin(t * 0.9 + coral.group.position.x) * 0.025);
+      }
+    }
+  }
+
+  // Listening ports become coral rooted to the floor. Position is a stable
+  // hash of (proc, port) so each server always grows in the same spot.
+  applyListeners(listeners = []) {
+    if (!this.corals) this.corals = new Map();
+    const present = new Set();
+    for (const l of listeners) {
+      const key = `${l.proc}|${l.port}`;
+      present.add(key);
+      if (this.corals.has(key)) continue;
+      let h = 0;
+      for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+      const group = buildCreature('listener');
+      group.position.set(
+        -32 + (h % 64) + ((h >> 8) % 5) * 0.4,
+        -12,
+        -13.5 + ((h >> 6) % 70) / 10
+      );
+      group.rotation.y = (h % 628) / 100;
+      // Minimal creature-shaped record so the inspector can identify it.
+      const pseudo = {
+        id: `listen-${h.toString(36)}`,
+        cls: 'listener',
+        flow: { proc: l.proc, remote: `port ${l.port} · waiting for connections`, inBps: 0, outBps: 0 },
+        group,
+        dying: false,
+        dead: false,
+      };
+      group.userData.creature = pseudo;
+      this.scene.add(group);
+      this.corals.set(key, pseudo);
+      this.fx?.emitBubbles(group.position, 2, { spread: 0.4, rise: 0.8 });
+    }
+    for (const [key, coral] of this.corals) {
+      if (!present.has(key)) {
+        this.scene.remove(coral.group);
+        this.corals.delete(key);
+      }
     }
   }
 
