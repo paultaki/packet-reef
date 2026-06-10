@@ -11,6 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { createSampleParser } from './lib/nettop.mjs';
 import { Aggregator } from './lib/aggregate.mjs';
 import { parseIcmpLine, IcmpTracker, mergeIcmp } from './lib/icmp.mjs';
+import { enrichSnapshot } from './lib/services.mjs';
+import { ReverseCache } from './lib/resolve.mjs';
+import { parseLsofUdp } from './lib/lsof.mjs';
 
 const PORT = Number(process.env.PORT ?? 7333);
 const PUBLIC_DIR = resolve(fileURLToPath(new URL('./public', import.meta.url)));
@@ -33,6 +36,7 @@ const MIME = {
 
 const clients = new Set();
 const aggregator = new Aggregator();
+const reverseCache = new ReverseCache();
 let lastSnapshot = null;
 let captureStatus = { state: 'starting', mode: 'nettop' };
 let respawnDelay = RESPAWN_BASE_MS;
@@ -58,7 +62,11 @@ function startCapture() {
       broadcast('status', captureStatus);
     }
     const ts = Date.now();
-    lastSnapshot = mergeIcmp(aggregator.ingest(rows, ts), icmp.drain(ts));
+    lastSnapshot = enrichSnapshot(
+      mergeIcmp(aggregator.ingest(rows, ts), icmp.drain(ts)),
+      reverseCache,
+      udpPeers
+    );
     broadcast('sample', lastSnapshot);
   });
 
@@ -84,6 +92,24 @@ function startCapture() {
     console.error('[capture] failed to spawn nettop:', err.message);
   });
 }
+
+// lsof poller: reveals real peers of QUIC sockets nettop shows as wildcard.
+let udpPeers = new Map();
+
+function pollUdpPeers() {
+  const child = spawn('/usr/sbin/lsof', ['-nP', '-i', 'udp'], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  let out = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (c) => { out += c; });
+  child.on('exit', () => {
+    if (out) udpPeers = parseLsofUdp(out);
+  });
+  child.on('error', () => {});
+}
+setInterval(pollUdpPeers, 5000).unref();
+pollUdpPeers();
 
 // Optional ICMP sidecar: only possible when /dev/bpf is readable (e.g.
 // Wireshark's ChmodBPF is installed). Without it, pings simply stay

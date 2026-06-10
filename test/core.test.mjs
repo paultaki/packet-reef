@@ -225,6 +225,62 @@ test('listening sockets become coral, dedupe v4/v6, and erode when gone', () => 
   assert.equal(snap.listeners.length, 0);
 });
 
+// ---------- service identification ----------
+
+test('identifies streaming services from CDN reverse-DNS names', async () => {
+  const { serviceFor, splitRemote, enrichSnapshot } = await import('../lib/services.mjs');
+  assert.equal(serviceFor('rr4---sn-q4flrnek.googlevideo.com'), 'YouTube');
+  assert.equal(serviceFor('ipv4-c001-lax005-ix.1.oca.nflxvideo.net'), 'Netflix');
+  assert.equal(serviceFor('video-edge-83b2c0.sjc01.abs.hls.ttvnw.net'), 'Twitch');
+  assert.equal(serviceFor('lhr48s28-in-f14.1e100.net'), 'Google');
+  assert.equal(serviceFor('speed.cloudflare.com'), 'Cloudflare speed test');
+  assert.equal(serviceFor('ec2-18-232-19-173.compute-1.amazonaws.com'), 'AWS / CloudFront');
+  assert.equal(serviceFor('claudias-mac-studio.tailad45e5.ts.net'), 'Tailscale');
+  assert.equal(serviceFor('totally-unknown.example.org'), null);
+  assert.equal(serviceFor(null), null);
+
+  // IPv6 remotes contain colons; the port is after the LAST one.
+  assert.deepEqual(splitRemote('2607:f8b0:4007:80f::200e:443'),
+    { host: '2607:f8b0:4007:80f::200e', port: '443' });
+
+  const fakeCache = { lookup: (ip) => ip === '1.2.3.4' ? 'rr1.googlevideo.com' : null };
+  const snap = enrichSnapshot({
+    flows: [
+      { remote: '1.2.3.4:443' },          // numeric → resolved → YouTube
+      { remote: 'api.github.com:443' },   // nettop already resolved it
+      { remote: '9.9.9.9:443' },          // unknown stays unlabeled
+      { remote: null },
+    ],
+  }, fakeCache);
+  assert.equal(snap.flows[0].service, 'YouTube');
+  assert.equal(snap.flows[0].remote, 'rr1.googlevideo.com:443');
+  assert.equal(snap.flows[1].service, 'GitHub');
+  assert.equal(snap.flows[2].service, undefined);
+});
+
+// ---------- lsof udp peers ----------
+
+test('lsof reveals peers for wildcard QUIC sockets, enriching flows', async () => {
+  const { parseLsofUdp } = await import('../lib/lsof.mjs');
+  const { enrichSnapshot } = await import('../lib/services.mjs');
+  const peers = parseLsofUdp([
+    'COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME',
+    'Google 123 paul 45u IPv6 0xdead 0t0 UDP [2600:1:2::3]:51008->[2607:f8b0:400e:c0a::88]:443',
+    'firefox 99 paul 12u IPv4 0xbeef 0t0 UDP 192.168.50.187:55555->142.250.69.78:443',
+    'syslogd 1 root 5u IPv4 0xcafe 0t0 UDP *:514', // unconnected: ignored
+  ].join('\n'));
+  assert.equal(peers.get(51008), '2607:f8b0:400e:c0a::88:443');
+  assert.equal(peers.get(55555), '142.250.69.78:443');
+  assert.equal(peers.size, 2);
+
+  const cache = { lookup: (ip) => ip === '142.250.69.78' ? 'sea30s10-in-f14.1e100.net' : null };
+  const snap = enrichSnapshot({
+    flows: [{ remote: null, localPort: 55555, cls: 'quic' }],
+  }, cache, peers);
+  assert.equal(snap.flows[0].service, 'Google');
+  assert.equal(snap.flows[0].remote, 'sea30s10-in-f14.1e100.net:443');
+});
+
 // ---------- icmp ----------
 
 test('parses tcpdump icmp lines and tracks ping pairs', async () => {

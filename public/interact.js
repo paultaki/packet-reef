@@ -24,6 +24,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
     creature: document.getElementById('insp-creature'),
     cls: document.getElementById('insp-class'),
     proc: document.getElementById('insp-proc'),
+    service: document.getElementById('insp-service'),
     remote: document.getElementById('insp-remote'),
     spark: document.getElementById('insp-spark'),
     rateIn: document.getElementById('insp-in'),
@@ -63,7 +64,8 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
     renderer.domElement.style.cursor = hovered ? 'pointer' : '';
     if (hovered) {
       const def = SPECIES[hovered.cls] ?? SPECIES.tcpOther;
-      el.chip.textContent = `${def.creature} · ${hovered.flow?.proc ?? ''}`;
+      const who = hovered.flow?.service ?? hovered.flow?.proc ?? '';
+      el.chip.textContent = `${def.creature} · ${who}`;
       el.chip.style.setProperty('--chip-color', def.css);
       el.chip.hidden = false;
       el.chip.style.transform = `translate(${lastMove.x + 14}px, ${lastMove.y + 10}px)`;
@@ -92,6 +94,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
     el.creature.textContent = def.creature;
     el.cls.textContent = def.label;
     el.proc.textContent = flow.proc ?? '—';
+    el.service.textContent = flow.service ?? '—';
     el.remote.textContent = flow.remote ?? 'local broadcast';
     el.rateIn.textContent = formatRate(flow.inBps ?? 0);
     el.rateOut.textContent = formatRate(flow.outBps ?? 0);

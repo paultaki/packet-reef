@@ -76,6 +76,14 @@ Notable honesty details:
   flow tracks per-socket counters so rates survive rotation.
 - First sample is baselined so long-lived connections don't stampede the
   reef at startup; a flow appearing later counts its full backlog as fresh.
+- **Service identification:** flows are labeled (YouTube, Netflix, Twitch,
+  GitHub, Tailscale, …) by reverse-DNS of the remote endpoint — video CDNs
+  publish PTR records (`googlevideo.com`, `nflxvideo.net`), so a whale shark
+  can read "Google Chrome · YouTube". An `lsof` poller recovers peers for
+  QUIC sockets nettop shows as wildcard. Limits, honestly: CDNs without PTR
+  records (Cloudflare/Fastly fronting) stay unlabeled, and Chrome sometimes
+  streams over *unconnected* UDP sockets whose peer only exists inside the
+  packets — identifying those needs the ChmodBPF/tcpdump path below.
 - ICMP (ping) is invisible to `nettop`. If `/dev/bpf` is readable (install
   Wireshark's **ChmodBPF** once), the server automatically runs a tiny
   `tcpdump` sidecar filtered to `icmp or icmp6` and pufferfish appear when

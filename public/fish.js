@@ -76,9 +76,7 @@ class Creature {
     this.group.scale.setScalar(0.01);
 
     if (flow.cls === 'bigflow' && flow.proc) {
-      this.tag = makeTagSprite(flow.proc);
-      this.tag.position.y = 2.6;
-      this.group.add(this.tag);
+      this.setTag(flow.service ? `${flow.proc} · ${flow.service}` : flow.proc);
     }
     scene.add(this.group);
 
@@ -88,8 +86,26 @@ class Creature {
     fx?.emitBubbles(this.group.position, 3, { spread: 0.5 });
   }
 
+  // Whale name tags refresh when reverse-DNS identifies the service a
+  // moment after promotion ("Google Chrome" → "Google Chrome · YouTube").
+  setTag(text) {
+    if (text === this.tagText) return;
+    this.tagText = text;
+    if (this.tag) {
+      this.group.remove(this.tag);
+      this.tag.material.map?.dispose();
+      this.tag.material.dispose();
+    }
+    this.tag = makeTagSprite(text);
+    this.tag.position.y = 2.6;
+    this.group.add(this.tag);
+  }
+
   updateFromFlow(flow) {
     this.flow = flow; // kept for the inspector
+    if (this.cls === 'bigflow' && flow.proc) {
+      this.setTag(flow.service ? `${flow.proc} · ${flow.service}` : flow.proc);
+    }
     this.bps = flow.inBps + flow.outBps;
     // Direction of the creature = dominant direction of the flow right now.
     if (flow.inBps > flow.outBps * 1.3) this.dir = 1;
