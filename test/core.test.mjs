@@ -1,0 +1,173 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { classify } from '../lib/classify.mjs';
+import { parseEndpoint, parseLine, createSampleParser } from '../lib/nettop.mjs';
+import { Aggregator, flowId } from '../lib/aggregate.mjs';
+
+// ---------- classify ----------
+
+test('classifies well-known remote ports per protocol', () => {
+  assert.equal(classify('tcp', 443, 52656), 'https');
+  assert.equal(classify('udp', 443, 60000), 'quic');
+  assert.equal(classify('tcp', 80, 50000), 'http');
+  assert.equal(classify('udp', 53, 50000), 'dns');
+  assert.equal(classify('tcp', 22, 50000), 'ssh');
+  assert.equal(classify('udp', 123, 50000), 'ntp');
+  assert.equal(classify('tcp', 993, 50000), 'mail');
+  assert.equal(classify('udp', 51820, 50000), 'vpn');
+});
+
+test('dynamic-port VPNs are identified by process name', () => {
+  assert.equal(classify('udp', 41641, 41641, 'io.tailscale.ipn.macsys.network-extension'), 'vpn');
+  assert.equal(classify('udp', 443, null, 'Chrome'), 'quic');
+});
+
+test('falls back to local port only for unconnected sockets', () => {
+  assert.equal(classify('udp', null, 5353), 'local');
+  // A connected flow whose remote port is unknown stays "other" even if the
+  // local port is well-known (we are the server side of someone's request).
+  assert.equal(classify('udp', 60001, 5353), 'udpOther');
+  assert.equal(classify('tcp', 49152, null), 'tcpOther');
+});
+
+// ---------- nettop parsing ----------
+
+test('parses ipv4, ipv6, and wildcard endpoints', () => {
+  assert.deepEqual(parseEndpoint('192.168.50.187:52656', 4), {
+    addr: '192.168.50.187', port: 52656,
+  });
+  assert.deepEqual(parseEndpoint('fe80::b4e8:66ff:fe85:fd56%en14.49155', 6), {
+    addr: 'fe80::b4e8:66ff:fe85:fd56%en14', port: 49155,
+  });
+  assert.deepEqual(parseEndpoint('*:*', 4), { addr: '*', port: null });
+  assert.deepEqual(parseEndpoint('*.*', 6), { addr: '*', port: null });
+  assert.deepEqual(parseEndpoint('*:59494', 4), { addr: '*', port: 59494 });
+});
+
+test('parses process, connection, listen, and header lines', () => {
+  assert.equal(parseLine('time,,interface,state,bytes_in,bytes_out,').type, 'header');
+
+  const proc = parseLine('07:36:57.909073,remoted.581,,,1931331,1537293,');
+  assert.deepEqual(proc, { type: 'proc', proc: 'remoted', pid: 581 });
+
+  const conn = parseLine(
+    '07:36:57.903119,tcp4 192.168.50.187:52656<->17.57.144.183:5223,en0,Established,7441009,2083959,'
+  );
+  assert.equal(conn.type, 'conn');
+  assert.equal(conn.proto, 'tcp');
+  assert.equal(conn.remote.port, 5223);
+  assert.equal(conn.iface, 'en0');
+  assert.equal(conn.bytesIn, 7441009);
+  assert.equal(conn.bytesOut, 2083959);
+
+  const listen = parseLine('07:36:57.899495,tcp4 127.0.0.1:8021<->*:*,lo0,Listen,,,');
+  assert.equal(listen.type, 'conn');
+  assert.equal(listen.bytesIn, null);
+
+  // Process name containing a comma still parses via end-anchored fields.
+  const weird = parseLine('07:36:57.1,My,App.42,,,10,20,');
+  assert.deepEqual(weird, { type: 'proc', proc: 'My,App', pid: 42 });
+});
+
+test('sample parser groups connections under their process across chunks', () => {
+  const samples = [];
+  const p = createSampleParser((rows) => samples.push(rows));
+  const block =
+    'time,,interface,state,bytes_in,bytes_out,\n' +
+    '07:00:00.1,apsd.604,,,100,50,\n' +
+    '07:00:00.2,tcp4 10.0.0.2:1<->17.0.0.1:5223,en0,Established,100,50,\n' +
+    'time,,interface,state,bytes_in,bytes_out,\n' +
+    '07:00:01.1,apsd.604,,,150,80,\n' +
+    '07:00:01.2,tcp4 10.0.0.2:1<->17.0.0.1:5223,en0,Established,150,80,\n';
+  // Feed in awkward chunk sizes to exercise line buffering.
+  for (let i = 0; i < block.length; i += 7) p.feed(block.slice(i, i + 7));
+  p.flush();
+
+  assert.equal(samples.length, 2);
+  assert.equal(samples[0][0].proc, 'apsd');
+  assert.equal(samples[1][0].bytesIn, 150);
+});
+
+// ---------- aggregator ----------
+
+const conn = (over = {}) => ({
+  proto: 'tcp', family: 4,
+  local: { addr: '10.0.0.2', port: 50000 },
+  remote: { addr: '1.2.3.4', port: 443 },
+  iface: 'en0', state: 'Established',
+  bytesIn: 0, bytesOut: 0,
+  key: 'tcp4 10.0.0.2:50000<->1.2.3.4:443',
+  proc: 'Chrome', pid: 1,
+  ...over,
+});
+
+test('first sample baselines, later samples produce rates', () => {
+  const agg = new Aggregator();
+  let snap = agg.ingest([conn({ bytesIn: 1_000_000, bytesOut: 500 })], 1000);
+  assert.equal(snap.totals.inBps, 0, 'startup backlog must not count');
+
+  snap = agg.ingest([conn({ bytesIn: 1_200_000, bytesOut: 600 })], 2000);
+  assert.equal(snap.totals.inBps, 200_000);
+  assert.equal(snap.classes.https.flows, 1);
+  assert.equal(snap.flows[0].proc, 'Chrome');
+});
+
+test('new flow appearing mid-run counts its full backlog as fresh traffic', () => {
+  const agg = new Aggregator();
+  agg.ingest([], 1000);
+  const snap = agg.ingest([conn({ bytesIn: 5000 })], 2000);
+  assert.equal(snap.totals.inBps, 5000);
+});
+
+test('counter reset re-baselines instead of going negative', () => {
+  const agg = new Aggregator();
+  agg.ingest([conn({ bytesIn: 9000 })], 1000);
+  const snap = agg.ingest([conn({ bytesIn: 100 })], 2000);
+  assert.equal(snap.totals.inBps, 0);
+});
+
+test('flows close after three missing samples', () => {
+  const agg = new Aggregator();
+  agg.ingest([conn({ bytesIn: 100 })], 1000);
+  agg.ingest([], 2000);
+  agg.ingest([], 3000);
+  const snap = agg.ingest([], 4000);
+  assert.equal(snap.totals.conns, 0);
+});
+
+test('loopback interfaces are excluded', () => {
+  const agg = new Aggregator();
+  agg.ingest([conn({ iface: 'lo0', bytesIn: 100 })], 1000);
+  const snap = agg.ingest([conn({ iface: 'lo0', bytesIn: 999_999 })], 2000);
+  assert.equal(snap.totals.conns, 0);
+});
+
+test('sustained heavy flow is promoted to bigflow (whale shark)', () => {
+  const agg = new Aggregator({ bigflowBps: 1000 });
+  const mb = (n) => conn({ bytesIn: n });
+  agg.ingest([mb(0)], 1000);
+  agg.ingest([mb(5000)], 2000);
+  agg.ingest([mb(10000)], 3000);
+  let snap = agg.ingest([mb(15000)], 4000);
+  assert.equal(snap.flows[0].cls, 'bigflow');
+  // Slows down -> demoted back to its true class.
+  snap = agg.ingest([mb(15001)], 5000);
+  assert.equal(snap.flows[0].cls, 'https');
+});
+
+test('top processes ranked by combined rate', () => {
+  const agg = new Aggregator();
+  const a = conn();
+  const b = conn({ key: 'tcp4 10.0.0.2:50001<->1.2.3.4:443', proc: 'Slack' });
+  agg.ingest([a, b], 1000);
+  const snap = agg.ingest([
+    { ...a, bytesIn: 100 },
+    { ...b, bytesIn: 90_000 },
+  ], 2000);
+  assert.equal(snap.top[0].proc, 'Slack');
+});
+
+test('flow ids are stable', () => {
+  assert.equal(flowId('abc'), flowId('abc'));
+  assert.notEqual(flowId('abc'), flowId('abd'));
+});

@@ -1,0 +1,14 @@
+{
+  "name": "packet-reef",
+  "version": "1.0.0",
+  "description": "Live 3D underwater visualization of your Mac's real network traffic",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/core.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
