@@ -404,6 +404,12 @@ kbd {
 }
 .hud--hint .dir { color: var(--ink-dim); }
 
+/* guided first dive: the hint footer sits at bottom:18px, directly under
+   #tour-caption's bottom:28px card — fade it out for the tour's duration
+   instead of letting the two overlap, and let it fade back in on handback
+   (body.touring is added in tour.js's start() and removed in finish()). */
+body.touring .hud--hint { opacity: 0; pointer-events: none; transition: opacity 0.4s ease; }
+
 .noscript {
   position: fixed; inset: 40% 0 auto; text-align: center;
 }

@@ -170,9 +170,12 @@ addEventListener('keydown', (e) => {
 
 const events = new EventSource('/events');
 
-// Guided first dive fires once the SECOND sample lands — the first sample
-// alone can be a near-empty snapshot right after the server starts
-// capturing, so waiting one beat gives the tour real traffic to name.
+// Guided first dive fires once at least the SECOND sample has landed — the
+// first sample alone can be a near-empty snapshot right after the server
+// starts capturing, so waiting one beat gives the tour real traffic to
+// name. `>= 2` rather than `=== 2`: if the visitor is paused right at that
+// moment, the trigger below defers rather than firing into a frozen scene,
+// so it needs to keep re-checking on every later sample until it's clear.
 let sseSamples = 0;
 
 events.addEventListener('sample', (e) => {
@@ -181,7 +184,12 @@ events.addEventListener('sample', (e) => {
   hud.pushTide(lastSnapshot);
 
   sseSamples += 1;
-  if (sseSamples === 2 && !hasToured() && cinema.state() === 'off') {
+  // !paused: don't hijack the camera into a guided tour of a scene the
+  // visitor deliberately froze (Task 9's pause/rewind) — defer instead,
+  // the `>= 2` above keeps re-offering it on every sample until they
+  // unpause. tour.start() is idempotent (no-ops once already driving), so
+  // this re-check costs nothing once the tour is actually underway.
+  if (sseSamples >= 2 && !hasToured() && !paused && cinema.state() === 'off') {
     if (reduced.matches) {
       // A forced camera tour is hostile under reduced motion — skip it
       // outright rather than degrading its motion, and still mark it done

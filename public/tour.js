@@ -39,6 +39,14 @@ const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const WIDE_POS = new THREE.Vector3(0, 5.5, 32);
 const WIDE_LOOK = new THREE.Vector3(0, 1.5, -3);
 
+// A whale shark's species swatch (#e8f4ff, species.js) is near-white —
+// legible as a 3D material against the dark water, but unreadable as text
+// on the caption card. Heavy transfers are also the single most common
+// "busiest creature" pick, so this isn't a rare edge case. Tiny lookup
+// override rather than any color-math: everything else already has a
+// caption-legible def.css.
+const CAPTION_COLOR_OVERRIDE = { bigflow: '#7dd3fc' };
+
 export function createTour({ camera, controls, reef, onDone }) {
   const captionEl = document.getElementById('tour-caption');
   const legendEl = document.getElementById('legend');
@@ -124,13 +132,18 @@ export function createTour({ camera, controls, reef, onDone }) {
     const flow = c.flow ?? {};
     const who = flow.proc ?? 'an app';
     const talkingTo = flow.service ?? flow.remote ?? 'the network';
-    const dirText = c.dir < 0 ? 'left = uploading' : 'right = downloading';
+    // Balanced traffic (dir === 0, fish.js) doesn't lean download or
+    // upload — calling that "downloading" would just be wrong, so it gets
+    // its own honest phrasing instead of defaulting to one side.
+    const tail = c.dir > 0 ? 'watch it swim right = downloading'
+      : c.dir < 0 ? 'watch it swim left = uploading'
+      : "it's chatting both ways — watch it wander";
     return {
       duration: SHOT_S,
       caption: [
         { text: 'this ' },
-        { text: def.creature, color: def.css },
-        { text: ` is ${who} talking to ${talkingTo} — watch it swim ${dirText}` },
+        { text: def.creature, color: CAPTION_COLOR_OVERRIDE[c.cls] ?? def.css },
+        { text: ` is ${who} talking to ${talkingTo} — ${tail}` },
       ],
       tick() {
         if (c.dead || c.dying) return false; // subject died mid-shot — cut it short
@@ -217,6 +230,8 @@ export function createTour({ camera, controls, reef, onDone }) {
     state = 'off';
     controls.enabled = true;
     captionEl.classList.remove('show');
+    document.body.classList.remove('touring');
+    detachSkipListeners();
     markToured();
     onDone?.();
   }
@@ -229,6 +244,8 @@ export function createTour({ camera, controls, reef, onDone }) {
     lookPoint.copy(controls.target);
     controls.enabled = false;
     state = 'shot';
+    document.body.classList.add('touring');
+    attachSkipListeners();
     advance();
   }
 
@@ -277,15 +294,28 @@ export function createTour({ camera, controls, reef, onDone }) {
   // pointerdown stopped this way does not stop the browser's own
   // synthesized click that follows it (interact.js's canvas click-to-select
   // would otherwise still fire).
+  //
+  // Attached only while a tour is actually running (start()) and torn down
+  // in finish() — both the natural-completion and skip paths end in
+  // finish(), so neither leaves these on window for the rest of the page's
+  // life.
   function onSkipInput(e) {
     if (state === 'off') return;
     skip();
     e.stopPropagation();
   }
-  addEventListener('pointerdown', onSkipInput, { capture: true });
-  addEventListener('keydown', onSkipInput, { capture: true });
-  addEventListener('wheel', onSkipInput, { capture: true, passive: true });
-  addEventListener('click', onSkipInput, { capture: true });
+  function attachSkipListeners() {
+    addEventListener('pointerdown', onSkipInput, { capture: true });
+    addEventListener('keydown', onSkipInput, { capture: true });
+    addEventListener('wheel', onSkipInput, { capture: true, passive: true });
+    addEventListener('click', onSkipInput, { capture: true });
+  }
+  function detachSkipListeners() {
+    removeEventListener('pointerdown', onSkipInput, { capture: true });
+    removeEventListener('keydown', onSkipInput, { capture: true });
+    removeEventListener('wheel', onSkipInput, { capture: true });
+    removeEventListener('click', onSkipInput, { capture: true });
+  }
 
   return {
     start,
