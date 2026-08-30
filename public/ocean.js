@@ -42,7 +42,20 @@ function backdrop() {
 // are only auto-included for the built-in materials, not a bare
 // ShaderMaterial) so the floor still melts into the backdrop at distance
 // instead of drawing a hard horizon seam.
-function floorMaterial() {
+//
+// Task 5b: the flat uSand color is now the base UNDER a generated sand
+// photo (uSandMap), sampled from world-space xz so it reads as a real
+// seafloor instead of a solid tint — the caustic shimmer above still does
+// all the animated work. MirroredRepeatWrapping on the texture hides the
+// generated image's imperfect tiling seams (mirroring means a seam only
+// has to match itself, not wrap around). uSandMap is mixed only 45% in
+// (mix(tex, uSand, 0.55)) so the flat tone still dominates and the
+// caustics keep reading clearly on top, per the "dark-moody, not a bright
+// beach" mandate.
+function floorMaterial(sandTexture) {
+  sandTexture.wrapS = THREE.MirroredRepeatWrapping;
+  sandTexture.wrapT = THREE.MirroredRepeatWrapping;
+  sandTexture.colorSpace = THREE.SRGBColorSpace;
   return new THREE.ShaderMaterial({
     fog: true,
     uniforms: {
@@ -53,6 +66,9 @@ function floorMaterial() {
       // raw hex because this shader owns lighting outright, there's no PBR
       // pass behind it.
       uSand: { value: new THREE.Color(0x4d6c70) },
+      uSandMap: { value: sandTexture },
+      // ~7 tile repeats across the floor's 320-unit width (320 * 0.022 ≈ 7).
+      uSandScale: { value: 0.022 },
       // fog:true only gets the FOG_EXP2 #define and the fog_* GLSL chunks
       // for free — three.js still expects these entries to already exist
       // on material.uniforms so its per-frame refresh can write into them.
@@ -70,11 +86,15 @@ function floorMaterial() {
       }`,
     fragmentShader: /* glsl */ `
       uniform vec3 uSand;
+      uniform sampler2D uSandMap;
+      uniform float uSandScale;
       uniform float uTime;
       uniform float uIntensity;
       varying vec3 vWorld;
       #include <fog_pars_fragment>
       void main() {
+        vec3 sandTex = texture2D(uSandMap, vWorld.xz * uSandScale).rgb;
+        vec3 sandBase = mix(sandTex, uSand, 0.55);
         vec2 p = vWorld.xz * 0.085;
         float c = 0.0;
         for (int i = 0; i < 2; i++) {
@@ -84,7 +104,7 @@ function floorMaterial() {
                   * sin(q.y * 6.2831 + sin(q.x * 3.0 - uTime * 0.5));
           c += pow(max(0.0, v), 2.0) * (i == 0 ? 0.7 : 0.45);
         }
-        vec3 col = uSand + vec3(0.55, 0.78, 0.85) * c * uIntensity;
+        vec3 col = sandBase + vec3(0.55, 0.78, 0.85) * c * uIntensity;
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -173,10 +193,21 @@ export function buildOcean(scene) {
   scene.add(sun);
   scene.add(new THREE.AmbientLight(0x1c4a5e, 0.5));
 
+  // Task 5b: generated (Higgsfield) sand photo, applied on top of the
+  // existing procedural floor material rather than replacing it — see
+  // floorMaterial() below. A matching rock-surface texture was generated
+  // and tried on rockMat too, but rocks render here as near-black flat
+  // silhouettes (dark base color x flat shading x weak ambient light) at
+  // every normal orbit distance/angle tested — the texture was completely
+  // unreadable, so it was dropped per the "no texture for texture's sake"
+  // rule rather than kept for its own sake.
+  const textureLoader = new THREE.TextureLoader();
+  const sandTexture = textureLoader.load('/textures/sand.png');
+
   // Floor: sand + animated procedural caustics in one shader pass.
   // Big enough that the far edge sits past the fog melt distance —
   // otherwise the floor/backdrop seam draws a hard horizon line.
-  const floorMat = floorMaterial();
+  const floorMat = floorMaterial(sandTexture);
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(320, 170), floorMat);
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = FLOOR_Y;
@@ -252,7 +283,8 @@ export function buildOcean(scene) {
     }
   }
 
-  // Rocks.
+  // Rocks. Task 5b tried a generated rock-surface map here (see the note
+  // above buildOcean) — dropped, stayed procedural flat color.
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x2c4452, roughness: 1, flatShading: true });
   for (let i = 0; i < 6; i++) {
     const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), rockMat);
