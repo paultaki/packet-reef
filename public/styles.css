@@ -107,7 +107,7 @@ html, body {
 .dot[data-state='reconnecting'] { background: oklch(80% 0.16 75); }
 @keyframes pulse { 50% { opacity: 0.45; } }
 
-#sound-toggle, #cinema-toggle {
+#sound-toggle, #cinema-toggle, #daynight-toggle {
   background: none; border: none;
   font-size: 13px;
   cursor: pointer;
@@ -117,8 +117,9 @@ html, body {
   filter: grayscale(0.4);
   transition: filter 0.2s ease, transform 0.15s ease;
 }
-#sound-toggle:hover, #cinema-toggle:hover { transform: scale(1.15); filter: none; }
+#sound-toggle:hover, #cinema-toggle:hover, #daynight-toggle:hover { transform: scale(1.15); filter: none; }
 #sound-toggle[data-on='true'] { filter: none; }
+#daynight-toggle[data-override]:not([data-override='']) { filter: none; }
 
 /* legend */
 .hud--legend {

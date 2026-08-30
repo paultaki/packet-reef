@@ -185,13 +185,19 @@ function pointsCloud(count, { color, size, opacity, spawn }) {
 
 export function buildOcean(scene) {
   scene.fog = new THREE.FogExp2(0x07344c, 0.018);
-  scene.add(backdrop());
+  const backdropMesh = backdrop();
+  scene.add(backdropMesh);
 
-  scene.add(new THREE.HemisphereLight(0x9fd8e8, 0x0b2231, 0.95));
+  // Hoisted to locals (rather than inlined into scene.add calls) so
+  // setPalette below can reach their live .intensity/.color at day/night
+  // transitions.
+  const hemi = new THREE.HemisphereLight(0x9fd8e8, 0x0b2231, 0.95);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xcfeaff, 1.15);
   sun.position.set(10, 32, 14);
   scene.add(sun);
-  scene.add(new THREE.AmbientLight(0x1c4a5e, 0.5));
+  const ambient = new THREE.AmbientLight(0x1c4a5e, 0.5);
+  scene.add(ambient);
 
   // Task 5b: generated (Higgsfield) sand photo, applied on top of the
   // existing procedural floor material rather than replacing it — see
@@ -339,6 +345,21 @@ export function buildOcean(scene) {
     }
   }
 
+  // Shaft opacity has two independent multipliers on the same baseOpacity —
+  // the FPS watchdog's shed (setQuality) and the day/night palette
+  // (setPalette) — so they're tracked separately and recomposed together
+  // here rather than one clobbering the other's write.
+  let qualityShaftMul = 1;
+  let paletteShaftMul = 1;
+  function applyShaftOpacities() {
+    for (const s of shafts) {
+      // Skip shafts currently hidden by the watchdog — they don't render,
+      // so there's nothing for the composed value to affect until they're
+      // shown again (setQuality re-applies on every level change).
+      if (s.mesh.visible) s.mesh.material.uniforms.uOpacity.value = s.baseOpacity * qualityShaftMul * paletteShaftMul;
+    }
+  }
+
   // Pipeline calls this on every FPS-watchdog degradation step (Task 2's
   // onLevel hook). Floor caustics and half the god-ray shafts (at halved
   // opacity) are the shed here — the creature caustic term stays on at
@@ -348,16 +369,35 @@ export function buildOcean(scene) {
   function setQuality(level) {
     floorMat.uniforms.uIntensity.value = level < 1 ? FLOOR_CAUSTIC_INTENSITY : 0;
     const shed = level >= 1;
+    qualityShaftMul = shed ? 0.5 : 1;
     for (let i = 0; i < shafts.length; i++) {
-      const s = shafts[i];
-      const visible = !shed || i % 2 === 0;
-      s.mesh.visible = visible;
-      // Skip the uOpacity write for shafts we just hid — they don't render,
-      // so there's nothing for the halved value to affect until level drops
-      // back below 1 and this branch restores baseOpacity for everyone.
-      if (visible) s.mesh.material.uniforms.uOpacity.value = shed ? s.baseOpacity * 0.5 : s.baseOpacity;
+      shafts[i].mesh.visible = !shed || i % 2 === 0;
+    }
+    applyShaftOpacities();
+  }
+
+  // Day/night cycle (daynight.js) applies its four looks through here: fog
+  // + sky-gradient color for mood, light intensities/colors for the actual
+  // dimming, and a shaft multiplier for moonlight vs. midday god-rays. Every
+  // field is optional so a caller can patch just what a given look changes.
+  function setPalette({
+    fogColor, fogDensity, deep, shallow, sunColor, sunIntensity,
+    hemiIntensity, ambientIntensity, shaftOpacityMul, sandTint,
+  } = {}) {
+    if (fogColor !== undefined) scene.fog.color.set(fogColor);
+    if (fogDensity !== undefined) scene.fog.density = fogDensity;
+    if (deep !== undefined) backdropMesh.material.uniforms.deep.value.set(deep);
+    if (shallow !== undefined) backdropMesh.material.uniforms.shallow.value.set(shallow);
+    if (sunColor !== undefined) sun.color.set(sunColor);
+    if (sunIntensity !== undefined) sun.intensity = sunIntensity;
+    if (hemiIntensity !== undefined) hemi.intensity = hemiIntensity;
+    if (ambientIntensity !== undefined) ambient.intensity = ambientIntensity;
+    if (sandTint !== undefined) floorMat.uniforms.uSand.value.set(sandTint);
+    if (shaftOpacityMul !== undefined) {
+      paletteShaftMul = shaftOpacityMul;
+      applyShaftOpacities();
     }
   }
 
-  return { update, setQuality };
+  return { update, setQuality, setPalette };
 }

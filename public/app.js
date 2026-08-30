@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildOcean } from './ocean.js';
 import { buildWaterSurface } from './water.js';
-import { setCreatureTime, setSpotlight } from './species.js';
+import { setCreatureTime, setSpotlight, setNightGlow } from './species.js';
 import { createPipeline } from './effects.js';
 import { createFx } from './fx.js';
 import { Reef } from './fish.js';
@@ -14,6 +14,7 @@ import { createAudio } from './audio.js';
 import { createCinema } from './cinema.js';
 import { createTour, hasToured, markToured } from './tour.js';
 import { createTimeline } from './timeline.js';
+import { createDayNight } from './daynight.js';
 
 const mount = document.getElementById('scene');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -65,6 +66,40 @@ soundBtn.addEventListener('click', async () => {
   await audio.toggle();
   soundBtn.dataset.on = String(audio.isOn());
   soundBtn.textContent = audio.isOn() ? '🔊' : '🔇';
+});
+
+// Day/night cycle: real local clock drives fog/light/water tint plus
+// bioluminescent night glow. Re-evaluated every 30 s (ambient, not
+// per-frame animation) rather than every frame — see daynight.js.
+const DAYNIGHT_KEY = 'packet-reef-daynight-override';
+const DAYNIGHT_CYCLE = [null, 'day', 'night']; // 🌓 button's auto → day → night → auto
+function loadDayNightOverride() {
+  try {
+    const v = localStorage.getItem(DAYNIGHT_KEY);
+    return v === 'day' || v === 'night' ? v : null;
+  } catch { return null; } // private window: fall back to auto
+}
+function saveDayNightOverride(mode) {
+  try {
+    if (mode) localStorage.setItem(DAYNIGHT_KEY, mode);
+    else localStorage.removeItem(DAYNIGHT_KEY);
+  } catch { /* private window — best effort only */ }
+}
+
+const daynight = createDayNight({ ocean, water, setNightGlow });
+daynight.setOverride(loadDayNightOverride());
+daynight.update(Date.now());
+setInterval(() => daynight.update(Date.now()), 30_000);
+
+const daynightBtn = document.getElementById('daynight-toggle');
+daynightBtn.dataset.override = daynight.mode() ?? '';
+daynightBtn.addEventListener('click', () => {
+  const next = DAYNIGHT_CYCLE[(DAYNIGHT_CYCLE.indexOf(daynight.mode()) + 1) % DAYNIGHT_CYCLE.length];
+  daynight.setOverride(next);
+  daynight.update(Date.now());
+  saveDayNightOverride(next);
+  daynightBtn.dataset.override = next ?? '';
+  daynightBtn.setAttribute('aria-label', `Day and night cycle: ${next ?? 'auto'}`);
 });
 
 // Cinema mode (C / 🎬 / 90 s idle): the screensaver tour owns the camera.
@@ -273,6 +308,10 @@ window.__reef = {
   corals: () => reef.corals?.size ?? 0,
   cinema: () => cinema.state(),
   tour: () => tour.isDriving(),
+  // Sanctioned debug surface: the 🌓 button only cycles auto/day/night, so
+  // dusk/dawn QA goes through here — e.g.
+  // window.__reef.daynight.setOverride('dusk'); window.__reef.daynight.update(Date.now())
+  daynight,
 };
 
 // ---- loop ----

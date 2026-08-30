@@ -183,5 +183,13 @@ export function buildWaterSurface(scene) {
       }
       motes.geometry.attributes.position.needsUpdate = true;
     },
+
+    // Day/night cycle (daynight.js): retints the Snell's-window glow to
+    // match the sky mood (warm at dusk, dim cool at night) — same uBright/
+    // uBase uniforms the shader always used, just no longer fixed.
+    setPalette({ bright, base } = {}) {
+      if (bright !== undefined) material.uniforms.uBright.value.set(bright);
+      if (base !== undefined) material.uniforms.uBase.value.set(base);
+    },
   };
 }

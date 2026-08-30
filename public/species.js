@@ -150,6 +150,7 @@ function mat(color, opts = {}) {
         transparent: material.transparent,
         opacity: material.opacity,
         depthWrite: material.depthWrite,
+        emissiveIntensity: material.emissiveIntensity,
       },
     });
   }
@@ -173,6 +174,20 @@ export function setSpotlight(active) {
       material.transparent = on ? base.transparent : true;
       material.opacity = on ? base.opacity : 0.08;
       material.depthWrite = on ? base.depthWrite : false;
+    }
+  }
+}
+
+// Day/night cycle (daynight.js): bioluminescence at night. Every species
+// material already carries an emissiveIntensity (0 for species with no
+// `emissive` color set, so this is a no-op tint for those) — scaling it
+// from its registered base multiplies only the glow, leaving setSpotlight's
+// opacity/transparent/depthWrite ghosting (an orthogonal set of properties
+// on the same materials) untouched.
+export function setNightGlow(k) {
+  for (const entries of SPECIES_MATS.values()) {
+    for (const { material, base } of entries) {
+      material.emissiveIntensity = base.emissiveIntensity * (1 + k * 1.2);
     }
   }
 }
