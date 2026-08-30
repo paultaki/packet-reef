@@ -171,7 +171,7 @@ class Creature {
   updateFromFlow(flow) {
     this.flow = flow; // kept for the inspector
     if (this.cls === 'bigflow' && flow.proc) {
-      this.setTag(flow.service ? `${flow.proc} · ${flow.service}` : flow.proc);
+      this.setTag(flow.proc, flow.service);
     }
     this.bps = flow.inBps + flow.outBps;
     // Direction of the creature = dominant direction of the flow right now.
