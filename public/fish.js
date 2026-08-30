@@ -104,6 +104,13 @@ class Creature {
     this.dying = false;
     this.dead = false;
     this.targetScale = this.def.scale;
+    // Hover/selection legibility (interact.js owns these booleans; this
+    // Creature owns the lerp/ripple mechanics, same split as the icmp puff).
+    this.hovered = false;
+    this.hoverK = 0;
+    this.selected = false;
+    this.selK = 0;
+    this.selRippleT = 0;
     // Star-of-the-show entrance: for the first ~1.2s after a bigflow
     // promotion, the scale-in lerp runs hot so the whale snaps into
     // presence instead of just eventually growing like everything else.
@@ -325,6 +332,29 @@ class Creature {
         this.puffK = Math.max(0, this.puffK - dt * 1.6);
       }
     }
+
+    // Hover lift: +8% scale while hovered (lerped in/out), plus one soft
+    // ripple the instant hover starts — not a continuous effect.
+    if (this.hovered && !this._wasHovered) this.fx?.ripple(g.position, this.def.hex);
+    this._wasHovered = this.hovered;
+    this.hoverK = THREE.MathUtils.lerp(this.hoverK, this.hovered ? 1 : 0, dt * 6);
+    scl *= 1 + 0.08 * this.hoverK;
+
+    // Selection cue: while inspected, a persistent gentle ripple every 2s
+    // plus a slight steady scale lift, so the fish the card describes never
+    // gets lost in a crowd or behind the camera orbit.
+    this.selK = THREE.MathUtils.lerp(this.selK, this.selected ? 1 : 0, dt * 6);
+    scl *= 1 + 0.06 * this.selK;
+    if (this.selected) {
+      this.selRippleT += dt;
+      if (this.selRippleT >= 2) {
+        this.selRippleT = 0;
+        this.fx?.ripple(g.position, this.def.hex);
+      }
+    } else {
+      this.selRippleT = 0;
+    }
+
     g.scale.setScalar(Math.max(0.01, scl));
 
     // Heading: downloads → +x, uploads → -x, balanced flows meander —

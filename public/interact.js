@@ -7,6 +7,7 @@ import { SPECIES } from './species.js';
 import { formatRate } from './hud.js';
 
 const HOVER_INTERVAL = 0.09;
+const CHIP_REFRESH_INTERVAL = 0.5;
 const CLOSED_LINGER_MS = 3000;
 
 export function createInteraction({ camera, controls, reef, histories, renderer, onSelect }) {
@@ -14,6 +15,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
   const pointer = new THREE.Vector2();
   let pointerDirty = false;
   let hoverAcc = 0;
+  let chipAcc = 0;
   let hovered = null;
   let selected = null;
   let closedAt = null;
@@ -59,13 +61,30 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
     }
   });
 
+  // Two lines: creature (species), then "proc → remote" with the live
+  // rate — built via textContent + '\n', styled with white-space: pre-line.
+  function chipText(creature) {
+    const def = SPECIES[creature.cls] ?? SPECIES.tcpOther;
+    const flow = creature.flow ?? {};
+    const rate = formatRate((flow.inBps ?? 0) + (flow.outBps ?? 0));
+    const line1 = `${def.creature} (${def.label})`;
+    const line2 = `${flow.proc ?? '?'} → ${flow.remote ?? 'local broadcast'} · ${rate}`;
+    return `${line1}\n${line2}`;
+  }
+
+  function setHovered(creature) {
+    if (creature === hovered) return;
+    if (hovered) hovered.hovered = false; // fish.js owns the lift/ripple mechanics
+    hovered = creature;
+    if (hovered) hovered.hovered = true;
+  }
+
   function refreshHover() {
-    hovered = creatureAt(lastMove.x, lastMove.y);
+    setHovered(creatureAt(lastMove.x, lastMove.y));
     renderer.domElement.style.cursor = hovered ? 'pointer' : '';
     if (hovered) {
       const def = SPECIES[hovered.cls] ?? SPECIES.tcpOther;
-      const who = hovered.flow?.service ?? hovered.flow?.proc ?? '';
-      el.chip.textContent = `${def.creature} · ${who}`;
+      el.chip.textContent = chipText(hovered);
       el.chip.style.setProperty('--chip-color', def.css);
       el.chip.hidden = false;
       el.chip.style.transform = `translate(${lastMove.x + 14}px, ${lastMove.y + 10}px)`;
@@ -77,7 +96,9 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
   // ---- selection ----
 
   function select(creature) {
+    if (selected) selected.selected = false; // fish.js owns the lift/ripple mechanics
     selected = creature;
+    if (selected) selected.selected = true;
     closedAt = null;
     el.card.hidden = !creature;
     if (creature) {
@@ -156,11 +177,31 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
       renderCard();
     },
     update(dt) {
+      // A hovered creature that starts dying drops out of raycasting
+      // (creatureAt filters !c.dying), but without this it would keep its
+      // stale hovered flag — and the lift/ripple/chip with it — until the
+      // next pointer move. Catch it every frame instead.
+      if (hovered?.dying) {
+        setHovered(null);
+        el.chip.hidden = true;
+        chipAcc = 0;
+      }
       hoverAcc += dt;
       if (pointerDirty && hoverAcc >= HOVER_INTERVAL) {
         hoverAcc = 0;
         pointerDirty = false;
+        chipAcc = 0;
         refreshHover();
+      } else if (hovered) {
+        // Pointer is still, but the flow behind this creature keeps
+        // sampling — refresh the chip's live rate on its own cadence.
+        chipAcc += dt;
+        if (chipAcc >= CHIP_REFRESH_INTERVAL) {
+          chipAcc = 0;
+          el.chip.textContent = chipText(hovered);
+        }
+      } else {
+        chipAcc = 0;
       }
       if (selected) {
         if (selected.dead) {
