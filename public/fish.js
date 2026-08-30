@@ -177,6 +177,26 @@ class Creature {
   }
 
   updateFromFlow(flow) {
+    if (this.dying) {
+      // Revive: the flow reappeared (e.g. rewind-then-resume marked this
+      // creature dying because it was absent from a replayed snapshot,
+      // then it turned back up once we caught back up to live — the
+      // connection never actually closed). `dying` is otherwise a
+      // one-way ratchet toward dispose()+respawn, so without this the
+      // fish fades out and comes back as a brand-new creature with a
+      // fresh entrance animation even though nothing really happened.
+      // Sync `scl` to the current (already-shrunk, mid-fade) visual scale
+      // first so update()'s grow-back lerp eases up from where the fish
+      // visually is right now, not from a stale pre-dying memory — a
+      // smooth regrow instead of a pop back to full size. (Doesn't
+      // handle reviving into a *different* species — that's the rarer
+      // "died, then also changed class before reappearing" case, already
+      // covered by the separate class-change swap path in applySnapshot
+      // for creatures that are still alive when the class changes.)
+      this.dying = false;
+      this.dead = false;
+      this.scl = this.group.scale.x;
+    }
     this.flow = flow; // kept for the inspector
     if (this.cls === 'bigflow' && flow.proc) {
       this.setTag(flow.proc, flow.service);

@@ -212,7 +212,7 @@ hud.onScrub((i) => {
   if (i == null) { setPaused(false); return; }
   const snap = timeline.at(i);
   if (!snap) return;
-  if (!paused) { paused = true; hud.setPaused(true); }
+  setPaused(true);
   applySnapshotToScene(snap);
   // Replayed frames don't touch per-flow rate history or the whale/ping
   // cue trackers (knownWhales/knownPings) — those are live-only concerns;
