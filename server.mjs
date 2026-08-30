@@ -33,6 +33,7 @@ const MIME = {
   '.json': 'application/json',
   '.webmanifest': 'application/manifest+json',
   '.mp3': 'audio/mpeg',
+  '.woff2': 'font/woff2',
 };
 
 const clients = new Set();

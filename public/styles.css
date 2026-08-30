@@ -1,5 +1,16 @@
 /* Packet Reef — deep-lagoon dusk HUD */
 
+@font-face {
+  font-family: 'Space Grotesk';
+  src: url('/fonts/space-grotesk-500.woff2') format('woff2');
+  font-weight: 500; font-display: swap;
+}
+@font-face {
+  font-family: 'Space Grotesk';
+  src: url('/fonts/space-grotesk-700.woff2') format('woff2');
+  font-weight: 700; font-display: swap;
+}
+
 :root {
   --ink: oklch(96% 0.02 220);
   --ink-dim: oklch(78% 0.04 220);
