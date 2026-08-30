@@ -93,15 +93,28 @@ function floorMaterial() {
   });
 }
 
-// God-ray shaft material: vertical gradient (feathered top so the plane's
-// upper boundary never draws a hard line) times a horizontal feather (so the
-// left/right edges dissolve instead of clipping) times per-shaft uOpacity
-// times a shared uFlicker uniform object — same shared-object pattern as
-// species.js's creature-caustic TIME, so one write per frame (in update)
-// updates every shaft's brightness with no per-material loop.
+// God-ray shaft material: vertical gradient (bright near the surface,
+// dissolving toward the sand — see fix-round-1 note below) times a
+// horizontal feather (so the left/right edges dissolve instead of clipping)
+// times per-shaft uOpacity times a shared uFlicker uniform object — same
+// shared-object pattern as species.js's creature-caustic TIME, so one write
+// per frame (in update) updates every shaft's brightness with no
+// per-material loop.
+//
+// Fix round 1: the original vertical term was smoothstep(1.0, 0.15, vUv.y).
+// Three.js PlaneGeometry puts vUv.y=1 at the plane's top, so that formula
+// actually gave FULL alpha for the bottom 85% of the shaft and faded only
+// the top 15% — brightest at the sand, dimmest at the surface, backwards
+// from the intended light source. Flipped to smoothstep(0.0, 0.85, vUv.y):
+// full alpha for the top 15% (near the surface), fading out across the rest
+// of the plane toward the bottom. The floor-sink occlusion trick (shaft
+// geometry's bottom edge sits below FLOOR_Y — see the build loop below)
+// still guards against a hard seam, but the fade itself is now doing the
+// real work of "dissolving into the depth," so that trick is now a backstop
+// rather than the mechanism.
 const uFlicker = { value: 1 };
 
-function shaftMaterial() {
+function shaftMaterial(baseOpacity) {
   return new THREE.ShaderMaterial({
     transparent: true,
     blending: THREE.AdditiveBlending,
@@ -110,7 +123,7 @@ function shaftMaterial() {
     side: THREE.DoubleSide,
     uniforms: {
       uColor: { value: new THREE.Color(0xbfe9ff) },
-      uOpacity: { value: 0.06 },
+      uOpacity: { value: baseOpacity },
       uFlicker,
     },
     vertexShader: /* glsl */ `
@@ -125,7 +138,7 @@ function shaftMaterial() {
       uniform float uFlicker;
       varying vec2 vUv;
       void main() {
-        float vGrad = smoothstep(1.0, 0.15, vUv.y);
+        float vGrad = smoothstep(0.0, 0.85, vUv.y);
         float hFeather = smoothstep(0.0, 0.35, vUv.x) * smoothstep(1.0, 0.65, vUv.x);
         float a = vGrad * hFeather * uOpacity * uFlicker;
         gl_FragColor = vec4(uColor, a);
@@ -172,18 +185,22 @@ export function buildOcean(scene) {
 
   // God-ray shafts. 10 shafts, positioned/sized so the plane's bottom edge
   // sinks a couple units below FLOOR_Y — the floor mesh's depth test then
-  // occludes that non-feathered bottom boundary, which is cheaper than a
-  // second vertical fade term and gives the same "dissolves into the sand"
-  // result. Each shaft gets its own ShaderMaterial clone (independent
-  // uOpacity) but the clone is repointed at the module-level uFlicker object
-  // so the whole ceiling still breathes as one light source, not 10 out of
-  // phase ones.
+  // occludes that (still slightly non-zero at the very bottom) edge as a
+  // backstop, on top of the shader's own fade-to-nothing. Each shaft gets
+  // its own ShaderMaterial (independent uOpacity) that shares the
+  // module-level uFlicker object so the whole ceiling still breathes as one
+  // light source, not 10 out of phase ones.
+  // Opacity range raised in fix round 1: flipping the vertical gradient to
+  // fade correctly (see shaftMaterial's comment) means only the top ~15% of
+  // each shaft is ever at full strength instead of ~85% under the old
+  // (buggy) formula, so the same base values read as too subtle from the
+  // default camera — bumped to compensate. Still meant as ambient light,
+  // not a spotlight.
   const shafts = [];
   for (let i = 0; i < 10; i++) {
     const w = 2.0 + Math.random() * 3.0;
-    const mat = shaftMaterial();
-    const baseOpacity = 0.05 + Math.random() * 0.06;
-    mat.uniforms.uOpacity.value = baseOpacity;
+    const baseOpacity = 0.08 + Math.random() * 0.08;
+    const mat = shaftMaterial(baseOpacity);
     const shaft = new THREE.Mesh(new THREE.PlaneGeometry(w, 36), mat);
     const baseX = -27 + i * 6 + Math.random() * 2;
     shaft.position.set(baseX, 4, -8 - Math.random() * 4);
@@ -301,8 +318,12 @@ export function buildOcean(scene) {
     const shed = level >= 1;
     for (let i = 0; i < shafts.length; i++) {
       const s = shafts[i];
-      s.mesh.visible = !shed || i % 2 === 0;
-      s.mesh.material.uniforms.uOpacity.value = shed ? s.baseOpacity * 0.5 : s.baseOpacity;
+      const visible = !shed || i % 2 === 0;
+      s.mesh.visible = visible;
+      // Skip the uOpacity write for shafts we just hid — they don't render,
+      // so there's nothing for the halved value to affect until level drops
+      // back below 1 and this branch restores baseOpacity for everyone.
+      if (visible) s.mesh.material.uniforms.uOpacity.value = shed ? s.baseOpacity * 0.5 : s.baseOpacity;
     }
   }
 
