@@ -108,6 +108,7 @@ class Creature {
     // Creature owns the lerp/ripple mechanics, same split as the icmp puff).
     this.hovered = false;
     this.hoverK = 0;
+    this._wasHovered = false;
     this.selected = false;
     this.selK = 0;
     this.selRippleT = 0;

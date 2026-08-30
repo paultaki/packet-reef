@@ -9,6 +9,13 @@ import { formatRate } from './hud.js';
 const HOVER_INTERVAL = 0.09;
 const CHIP_REFRESH_INTERVAL = 0.5;
 const CLOSED_LINGER_MS = 3000;
+// A cursor parked near a creature's silhouette edge flickers hit/miss at the
+// 90ms raycast cadence during camera orbit. Require this many consecutive
+// misses (~180ms) before actually clearing the hover flag, so edge flicker
+// can't retrigger the one-shot hover ripple every 90ms. The chip itself can
+// still hide instantly on the first miss — only the ripple/lift-driving
+// creature.hovered flag needs the debounce.
+const HOVER_CLEAR_MISSES = 2;
 
 export function createInteraction({ camera, controls, reef, histories, renderer, onSelect }) {
   const raycaster = new THREE.Raycaster();
@@ -16,6 +23,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
   let pointerDirty = false;
   let hoverAcc = 0;
   let chipAcc = 0;
+  let hoverMisses = 0;
   let hovered = null;
   let selected = null;
   let closedAt = null;
@@ -68,7 +76,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
     const flow = creature.flow ?? {};
     const rate = formatRate((flow.inBps ?? 0) + (flow.outBps ?? 0));
     const line1 = `${def.creature} (${def.label})`;
-    const line2 = `${flow.proc ?? '?'} → ${flow.remote ?? 'local broadcast'} · ${rate}`;
+    const line2 = `${flow.proc ?? '—'} → ${flow.remote ?? 'local broadcast'} · ${rate}`;
     return `${line1}\n${line2}`;
   }
 
@@ -80,11 +88,20 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
   }
 
   function refreshHover() {
-    setHovered(creatureAt(lastMove.x, lastMove.y));
-    renderer.domElement.style.cursor = hovered ? 'pointer' : '';
-    if (hovered) {
-      const def = SPECIES[hovered.cls] ?? SPECIES.tcpOther;
-      el.chip.textContent = chipText(hovered);
+    const hit = creatureAt(lastMove.x, lastMove.y);
+    if (hit) {
+      hoverMisses = 0;
+      setHovered(hit);
+    } else if (++hoverMisses >= HOVER_CLEAR_MISSES) {
+      setHovered(null);
+    }
+    // Chip visibility tracks the raw hit instantly (visual honesty — it
+    // should never lag or lie about what's under the cursor right now),
+    // independent of the debounced hover flag that drives the ripple/lift.
+    renderer.domElement.style.cursor = hit ? 'pointer' : '';
+    if (hit) {
+      const def = SPECIES[hit.cls] ?? SPECIES.tcpOther;
+      el.chip.textContent = chipText(hit);
       el.chip.style.setProperty('--chip-color', def.css);
       el.chip.hidden = false;
       el.chip.style.transform = `translate(${lastMove.x + 14}px, ${lastMove.y + 10}px)`;
@@ -185,6 +202,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
         setHovered(null);
         el.chip.hidden = true;
         chipAcc = 0;
+        hoverMisses = 0;
       }
       hoverAcc += dt;
       if (pointerDirty && hoverAcc >= HOVER_INTERVAL) {
