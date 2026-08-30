@@ -7,24 +7,24 @@ import { SPECIES } from './species.js';
 import { formatRate } from './hud.js';
 
 const HOVER_INTERVAL = 0.09;
-const CHIP_REFRESH_INTERVAL = 0.5;
 const CLOSED_LINGER_MS = 3000;
-// A cursor parked near a creature's silhouette edge flickers hit/miss at the
-// 90ms raycast cadence during camera orbit. Require this many consecutive
-// misses (~180ms) before actually clearing the hover flag, so edge flicker
-// can't retrigger the one-shot hover ripple every 90ms. The chip itself can
-// still hide instantly on the first miss — only the ripple/lift-driving
-// creature.hovered flag needs the debounce.
-const HOVER_CLEAR_MISSES = 2;
+// A cursor parked near a creature's silhouette edge flickers raycast hit/miss
+// at the 90ms poll cadence during camera orbit. Only clear the hover flag
+// once this many ms have passed since the *last actual hit* — a flicker
+// keeps refreshing that timestamp on every hit, so it never accumulates
+// enough elapsed time to clear, but a genuine flick-away-then-freeze does
+// (within roughly 2-3 poll intervals). This also fixes a real hover-away
+// staying stuck: the raycast now runs on this interval unconditionally
+// (not gated on pointer movement — see update()), so staleness is always
+// caught even with a perfectly still mouse.
+const HOVER_CLEAR_MS = 200;
 
 export function createInteraction({ camera, controls, reef, histories, renderer, onSelect }) {
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
-  let pointerDirty = false;
   let hoverAcc = 0;
-  let chipAcc = 0;
-  let hoverMisses = 0;
   let hovered = null;
+  let lastHitAt = 0;
   let selected = null;
   let closedAt = null;
 
@@ -63,7 +63,6 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
   let lastMove = { x: 0, y: 0 };
   addEventListener('pointermove', (e) => {
     lastMove = { x: e.clientX, y: e.clientY };
-    pointerDirty = true;
     if (el.chip && !el.chip.hidden) {
       el.chip.style.transform = `translate(${e.clientX + 14}px, ${e.clientY + 10}px)`;
     }
@@ -90,9 +89,9 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
   function refreshHover() {
     const hit = creatureAt(lastMove.x, lastMove.y);
     if (hit) {
-      hoverMisses = 0;
-      setHovered(hit);
-    } else if (++hoverMisses >= HOVER_CLEAR_MISSES) {
+      lastHitAt = performance.now();
+      setHovered(hit); // instant on any real hit, including a direct A→B switch
+    } else if (hovered && performance.now() - lastHitAt > HOVER_CLEAR_MS) {
       setHovered(null);
     }
     // Chip visibility tracks the raw hit instantly (visual honesty — it
@@ -197,29 +196,24 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
       // A hovered creature that starts dying drops out of raycasting
       // (creatureAt filters !c.dying), but without this it would keep its
       // stale hovered flag — and the lift/ripple/chip with it — until the
-      // next pointer move. Catch it every frame instead.
+      // clear timer catches up. Catch it every frame instead.
       if (hovered?.dying) {
         setHovered(null);
         el.chip.hidden = true;
-        chipAcc = 0;
-        hoverMisses = 0;
       }
+      // Poll the raycast on this cadence unconditionally — NOT gated on
+      // pointer movement. A gate here was the round-1 bug: with the mouse
+      // frozen (whether genuinely still hovering, or having just flicked
+      // off to open water), no further raycasts ever ran, so a stale
+      // `hovered` — and its lift/ripple — could stick indefinitely. Running
+      // this every ~90ms regardless keeps `hovered` (and the chip's live
+      // rate, which refreshHover() also rebuilds on every hit) honest
+      // whether or not the cursor is moving, and it's cheap enough (one
+      // raycast against the creature roots) to run continuously.
       hoverAcc += dt;
-      if (pointerDirty && hoverAcc >= HOVER_INTERVAL) {
+      if (hoverAcc >= HOVER_INTERVAL) {
         hoverAcc = 0;
-        pointerDirty = false;
-        chipAcc = 0;
         refreshHover();
-      } else if (hovered) {
-        // Pointer is still, but the flow behind this creature keeps
-        // sampling — refresh the chip's live rate on its own cadence.
-        chipAcc += dt;
-        if (chipAcc >= CHIP_REFRESH_INTERVAL) {
-          chipAcc = 0;
-          el.chip.textContent = chipText(hovered);
-        }
-      } else {
-        chipAcc = 0;
       }
       if (selected) {
         if (selected.dead) {
