@@ -93,6 +93,46 @@ function floorMaterial() {
   });
 }
 
+// God-ray shaft material: vertical gradient (feathered top so the plane's
+// upper boundary never draws a hard line) times a horizontal feather (so the
+// left/right edges dissolve instead of clipping) times per-shaft uOpacity
+// times a shared uFlicker uniform object — same shared-object pattern as
+// species.js's creature-caustic TIME, so one write per frame (in update)
+// updates every shaft's brightness with no per-material loop.
+const uFlicker = { value: 1 };
+
+function shaftMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uColor: { value: new THREE.Color(0xbfe9ff) },
+      uOpacity: { value: 0.06 },
+      uFlicker,
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uFlicker;
+      varying vec2 vUv;
+      void main() {
+        float vGrad = smoothstep(1.0, 0.15, vUv.y);
+        float hFeather = smoothstep(0.0, 0.35, vUv.x) * smoothstep(1.0, 0.65, vUv.x);
+        float a = vGrad * hFeather * uOpacity * uFlicker;
+        gl_FragColor = vec4(uColor, a);
+      }`,
+  });
+}
+
 function pointsCloud(count, { color, size, opacity, spawn }) {
   const positions = new Float32Array(count * 3);
   const meta = [];
@@ -130,20 +170,28 @@ export function buildOcean(scene) {
   scene.add(floor);
   let causticTime = 0;
 
-  // God-ray shafts.
+  // God-ray shafts. 10 shafts, positioned/sized so the plane's bottom edge
+  // sinks a couple units below FLOOR_Y — the floor mesh's depth test then
+  // occludes that non-feathered bottom boundary, which is cheaper than a
+  // second vertical fade term and gives the same "dissolves into the sand"
+  // result. Each shaft gets its own ShaderMaterial clone (independent
+  // uOpacity) but the clone is repointed at the module-level uFlicker object
+  // so the whole ceiling still breathes as one light source, not 10 out of
+  // phase ones.
   const shafts = [];
-  const shaftMat = new THREE.MeshBasicMaterial({
-    color: 0xbfe9ff, transparent: true, opacity: 0.06,
-    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
-  });
-  for (let i = 0; i < 7; i++) {
-    const w = 2.5 + Math.random() * 3.5;
-    const shaft = new THREE.Mesh(new THREE.PlaneGeometry(w, 34), shaftMat.clone());
-    shaft.position.set(-26 + i * 9 + Math.random() * 3, 6, -8 - Math.random() * 4);
+  for (let i = 0; i < 10; i++) {
+    const w = 2.0 + Math.random() * 3.0;
+    const mat = shaftMaterial();
+    const baseOpacity = 0.05 + Math.random() * 0.06;
+    mat.uniforms.uOpacity.value = baseOpacity;
+    const shaft = new THREE.Mesh(new THREE.PlaneGeometry(w, 36), mat);
+    const baseX = -27 + i * 6 + Math.random() * 2;
+    shaft.position.set(baseX, 4, -8 - Math.random() * 4);
     shaft.rotation.z = 0.12 + Math.random() * 0.1;
-    shaft.material.opacity = 0.05 + Math.random() * 0.06;
     scene.add(shaft);
-    shafts.push({ mesh: shaft, base: shaft.rotation.z, o: shaft.material.opacity, ph: Math.random() * 6 });
+    shafts.push({
+      mesh: shaft, base: shaft.rotation.z, baseX, baseOpacity, ph: Math.random() * 6,
+    });
   }
 
   // Bubbles rise; marine snow drifts down.
@@ -203,9 +251,16 @@ export function buildOcean(scene) {
     causticTime += dt * motion;
     floorMat.uniforms.uTime.value = causticTime;
 
+    // Global flicker (product of two off-tempo sines, not a single one) so
+    // the brightening reads as light passing behind moving cloud cover
+    // rather than a metronomic pulse — every shaft's material shares this
+    // one uniform object, so this is the only per-frame write needed.
+    uFlicker.value = 0.75 + 0.25 * Math.sin(t * 0.23) * Math.sin(t * 0.61);
     for (const s of shafts) {
       s.mesh.rotation.z = s.base + Math.sin(t * 0.12 + s.ph) * 0.03 * motion;
-      s.mesh.material.opacity = s.o * (0.8 + 0.2 * Math.sin(t * 0.3 + s.ph));
+      // Slow drift around a fixed baseX (not accumulated) so reduced-motion
+      // can zero it out without the shaft ever wandering off-station.
+      s.mesh.position.x = s.baseX + Math.sin(t * 0.05 + s.ph) * 1.5 * motion;
     }
 
     const bp = bubbles.positions;
@@ -236,11 +291,19 @@ export function buildOcean(scene) {
   }
 
   // Pipeline calls this on every FPS-watchdog degradation step (Task 2's
-  // onLevel hook). Floor caustics are the priciest of the two shed here —
-  // the creature caustic term stays on at every level (species.js), since
-  // it's only 4 ALU ops per fragment.
+  // onLevel hook). Floor caustics and half the god-ray shafts (at halved
+  // opacity) are the shed here — the creature caustic term stays on at
+  // every level (species.js), since it's only 4 ALU ops per fragment.
+  // Written to be idempotent in both directions since level 0 can, in
+  // practice, only ever be called once at init.
   function setQuality(level) {
     floorMat.uniforms.uIntensity.value = level < 1 ? FLOOR_CAUSTIC_INTENSITY : 0;
+    const shed = level >= 1;
+    for (let i = 0; i < shafts.length; i++) {
+      const s = shafts[i];
+      s.mesh.visible = !shed || i % 2 === 0;
+      s.mesh.material.uniforms.uOpacity.value = shed ? s.baseOpacity * 0.5 : s.baseOpacity;
+    }
   }
 
   return { update, setQuality };
