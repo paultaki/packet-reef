@@ -133,6 +133,15 @@ function mat(color, opts = {}) {
       depthWrite: opts.transparent ? false : true,
     });
     addRim(material, color, { jellyGlow: !!opts.jellyGlow });
+    // Fix round 1: Three's default customProgramCacheKey is
+    // onBeforeCompile.toString() — identical source text for every material
+    // built here regardless of the jellyGlow closure value, since the
+    // ternary is baked into the function body, not its stringified form. A
+    // jellyGlow material compiled after a plain one was silently reusing the
+    // plain material's cached GL program (and its onBeforeCompile edits),
+    // so the pulse/fresnel-opacity code never actually ran. Keying on the
+    // one flag that changes the injected GLSL forces a distinct program.
+    material.customProgramCacheKey = () => (opts.jellyGlow ? 'jellyGlow' : 'plain');
     MATS.set(key, material);
     if (!SPECIES_MATS.has(currentCls)) SPECIES_MATS.set(currentCls, []);
     SPECIES_MATS.get(currentCls).push({
@@ -181,11 +190,17 @@ const RZ = Math.PI / 2; // cones point +Y by default; rotate to point along X
 
 function tang(c) {
   const g = new THREE.Group();
-  g.add(m('sphere', c, { s: [1.05, 0.78, 0.3] }));
-  const tail = m('cone', 0xffd23f, { p: [-1.15, 0, 0], r: [0, 0, -RZ], s: [0.38, 0.55, 0.14] });
+  // Fix round 1: laterally compressed, tall disc body — the surgeonfish
+  // silhouette — plus a full-length dorsal ridge and matching anal fin
+  // below, so it stops sharing mackerel's torpedo blob at a glance.
+  // (Fix round 1, take 2: x===y first pass was a circle, not an oval —
+  // y now clearly exceeds x for a real tall-disc read.)
+  g.add(m('sphere', c, { s: [0.8, 1.05, 0.2] }));
+  const tail = m('cone', 0xffd23f, { p: [-0.95, 0, 0], r: [0, 0, -RZ], s: [0.34, 0.5, 0.13] });
   g.add(tail);
-  g.add(m('cone', c, { p: [0.1, 0.78, 0], r: [0, 0, -0.5], s: [0.3, 0.45, 0.08] }));
-  eyes(g, 0.72, 0.18, 0.26);
+  g.add(m('box', c, { p: [0, 1.0, 0], s: [1.05, 0.14, 0.05] }));
+  g.add(m('box', c, { p: [0, -1.0, 0], s: [0.85, 0.12, 0.05] }));
+  eyes(g, 0.58, 0.25, 0.17);
   g.userData.anim = { style: 'wiggle', tail };
   return g;
 }
@@ -281,16 +296,70 @@ function manta(c) {
   return g;
 }
 
+// Sea turtles earn a hex-scute shell pattern — the flat blob-with-slabs
+// build (fix round 1) read as no species at all without one.
+let shellTex = null;
+function shellTexture() {
+  if (shellTex) return shellTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#6f8f52';
+  ctx.fillRect(0, 0, 128, 128);
+  const hexR = 12;
+  ctx.fillStyle = 'rgba(150, 182, 108, 0.6)';
+  ctx.strokeStyle = 'rgba(38, 56, 26, 0.55)';
+  ctx.lineWidth = 1.5;
+  for (let row = -1; row < 8; row++) {
+    for (let col = -1; col < 8; col++) {
+      const x = col * hexR * 1.75;
+      const y = row * hexR * 1.6 + (col % 2 ? hexR * 0.8 : 0);
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i + Math.PI / 6;
+        const px = x + Math.cos(a) * hexR * 0.85;
+        const py = y + Math.sin(a) * hexR * 0.85;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  shellTex = new THREE.CanvasTexture(c);
+  shellTex.wrapS = shellTex.wrapT = THREE.RepeatWrapping;
+  shellTex.repeat.set(2, 2);
+  return shellTex;
+}
+
 function turtle(c) {
   const g = new THREE.Group();
-  g.add(m('sphere', c, { s: [0.85, 0.42, 0.7] }));
+  g.add(m('sphere', c, { s: [0.85, 0.42, 0.7], o: { map: shellTexture(), mapName: 'shell' } }));
   g.add(m('sphere', 0xd9c79a, { p: [0, -0.18, 0], s: [0.78, 0.2, 0.62] }));
-  g.add(m('sphere', 0x9fb86e, { p: [0.95, -0.05, 0], s: [0.24, 0.2, 0.2] }));
+  // Real head on a short neck, instead of a bare sphere trailing off the
+  // shell with no connective tissue.
+  g.add(m('capsule', 0x9fb86e, { p: [0.82, 0.0, 0], r: [0, 0, RZ], s: [0.13, 0.28, 0.13] }));
+  g.add(m('sphere', 0x9fb86e, { p: [1.08, 0.02, 0], s: [0.22, 0.17, 0.18] }));
+  eyes(g, 1.2, 0.08, 0.1, 0.035);
+  // Front flippers: tapered cones (wide at the shoulder, swept back and
+  // out), noticeably larger than the rear pair — a real sea turtle's front
+  // flippers are the primary paddle, rear ones trail as rudders.
   const flippers = [];
-  for (const [x, z] of [[0.45, 0.62], [0.45, -0.62], [-0.5, 0.55], [-0.5, -0.55]]) {
-    const f = m('box', 0x9fb86e, { p: [x, -0.12, z], r: [0, z > 0 ? 0.5 : -0.5, 0.15], s: [0.5, 0.07, 0.26] });
-    flippers.push(f);
-    g.add(f);
+  for (const z of [1, -1]) {
+    const front = m('cone', 0x9fb86e, {
+      p: [0.35, -0.08, z * 0.68],
+      r: [z * RZ, 0, z * -0.6],
+      s: [0.34, 0.85, 0.11],
+    });
+    flippers.push(front);
+    g.add(front);
+    const rear = m('cone', 0x9fb86e, {
+      p: [-0.55, -0.1, z * 0.5],
+      r: [z * RZ, 0, z * -0.9],
+      s: [0.22, 0.5, 0.09],
+    });
+    flippers.push(rear);
+    g.add(rear);
   }
   g.userData.anim = { style: 'paddle', flippers };
   return g;
@@ -317,11 +386,19 @@ function octopus(c) {
 
 function mackerel(c) {
   const g = new THREE.Group();
-  g.add(m('capsule', c, { r: [0, 0, RZ], s: [0.3, 0.5, 0.22] }));
-  g.add(m('box', 0x4a6e8a, { p: [0, 0.18, 0], s: [1.1, 0.1, 0.18] }));
-  const tail = m('cone', c, { p: [-1.0, 0, 0], r: [0, 0, -RZ], s: [0.28, 0.4, 0.1] });
+  // Fix round 1: a stretched sphere tapers to a point at both ends (unlike
+  // the uniform-diameter capsule the tang/tetra still use), reading as a
+  // leaner torpedo body next to the tang's flat disc.
+  g.add(m('sphere', c, { s: [1.25, 0.32, 0.24] }));
+  g.add(m('box', 0x4a6e8a, { p: [0, 0.18, 0], s: [1.55, 0.09, 0.16] }));
+  // Forked tail: two lobes in a V (wrapped in a group so the wiggle anim's
+  // single `a.tail.rotation.y` still drives both lobes as one unit).
+  const tail = new THREE.Group();
+  tail.add(m('cone', c, { p: [0, 0.1, 0], r: [0, 0, -RZ + 0.4], s: [0.16, 0.32, 0.08] }));
+  tail.add(m('cone', c, { p: [0, -0.1, 0], r: [0, 0, -RZ - 0.4], s: [0.16, 0.32, 0.08] }));
+  tail.position.x = -1.15;
   g.add(tail);
-  eyes(g, 0.72, 0.08, 0.2, 0.06);
+  eyes(g, 0.85, 0.08, 0.16, 0.06);
   g.userData.anim = { style: 'wiggle', tail };
   return g;
 }
@@ -382,10 +459,12 @@ function whaleShark(c) {
     o: { map: spotsTexture(), mapName: 'spots' },
   }));
   g.add(m('capsule', 0xcfe8f5, { p: [0, -0.5, 0], r: [0, 0, RZ], s: [0.85, 1.45, 0.6] }));
-  // Head-widen: whale sharks read as a blunt, flat-fronted wall of a head,
-  // not a tapered torpedo — a short, wide capsule bulges the silhouette
-  // forward of the body without needing a bespoke head geometry.
-  g.add(m('capsule', 0xa8c4d6, { p: [1.55, -0.05, 0], r: [0, 0, RZ], s: [0.98, 0.5, 1.1] }));
+  // Head: fix round 1 — the original tall, narrow head-widen capsule read
+  // as a bolted-on horn once the mouth/eyes sat on it. A whale shark's real
+  // signature is a flat, wide, blunt head with a near-full-width terminal
+  // mouth, so the head is flattened vertically and widened laterally
+  // (rather than made taller) to sit flush with the body's own silhouette.
+  g.add(m('capsule', 0xa8c4d6, { p: [1.5, -0.08, 0], r: [0, 0, RZ], s: [0.55, 0.55, 1.25] }));
   const tail = m('cone', c, { p: [-2.15, 0.2, 0], r: [0, 0, -RZ], s: [0.16, 0.9, 1.1] });
   g.add(tail);
   // Vertical tail fluke: two lobes at the tip instead of one symmetric cone
@@ -395,19 +474,24 @@ function whaleShark(c) {
   g.add(m('cone', c, { p: [-0.2, 1.0, 0], r: [0, 0, -0.4], s: [0.5, 0.8, 0.12] }));
   g.add(m('cone', c, { p: [0.4, -0.5, 0.9], r: [1.3, 0, -0.6], s: [0.5, 0.7, 0.1] }));
   g.add(m('cone', c, { p: [0.4, -0.5, -0.9], r: [-1.3, 0, -0.6], s: [0.5, 0.7, 0.1] }));
-  // Mouth slit: whale sharks feed with a wide, near-terminal mouth.
-  g.add(m('box', 0x162229, { p: [2.05, -0.55, 0], s: [0.1, 0.07, 0.55] }));
+  // Mouth: wide and terminal, spanning nearly the full flattened head width
+  // (head radius z=1.25 -> full width 2.5; fix round 1 take 2 widened the
+  // mouth from 1.05 to 2.05, ~82% of that width, since the first pass was
+  // still under half the head width and read as a slit, not a mouth).
+  g.add(m('box', 0x162229, { p: [2.02, -0.32, 0], s: [0.12, 0.1, 2.05] }));
   // Gill slits: three per side, just behind the head.
   for (const side of [1, -1]) {
     for (let i = 0; i < 3; i++) {
       g.add(m('box', 0x33454f, {
-        p: [1.02 - i * 0.19, 0.05, side * 0.85],
+        p: [0.95 - i * 0.19, 0.02, side * 0.92],
         r: [0, 0, side * 0.12],
         s: [0.05, 0.42, 0.045],
       }));
     }
   }
-  eyes(g, 1.55, 0.1, 0.55, 0.08);
+  // Eyes: small, set low and wide near the mouth corners rather than high
+  // and centered — pushed further out to sit at the now-wider mouth's edge.
+  eyes(g, 1.72, -0.12, 1.08, 0.055);
   g.userData.anim = { style: 'wiggle', tail, rate: 0.45 };
   return g;
 }
