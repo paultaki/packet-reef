@@ -4,6 +4,10 @@
 import * as THREE from 'three';
 
 const FLOOR_Y = -12;
+// Fix round 1 (visual QA): 0.5 read as "textured dark teal" at normal camera
+// distance, not "sunlight dancing on sand." Bumped once; ceiling is still
+// no visible disco/strobe floor.
+const FLOOR_CAUSTIC_INTENSITY = 0.65;
 
 function backdrop() {
   const geometry = new THREE.SphereGeometry(95, 24, 16);
@@ -43,7 +47,7 @@ function floorMaterial() {
     fog: true,
     uniforms: {
       uTime: { value: 0 },
-      uIntensity: { value: 0.5 },
+      uIntensity: { value: FLOOR_CAUSTIC_INTENSITY },
       // Sand tone tuned to read like the old MeshStandardMaterial(0x32474a)
       // under this scene's hemi/directional/ambient rig — brighter than the
       // raw hex because this shader owns lighting outright, there's no PBR
@@ -236,7 +240,7 @@ export function buildOcean(scene) {
   // the creature caustic term stays on at every level (species.js), since
   // it's only 4 ALU ops per fragment.
   function setQuality(level) {
-    floorMat.uniforms.uIntensity.value = level < 1 ? 0.5 : 0;
+    floorMat.uniforms.uIntensity.value = level < 1 ? FLOOR_CAUSTIC_INTENSITY : 0;
   }
 
   return { update, setQuality };

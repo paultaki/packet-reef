@@ -71,7 +71,11 @@ function addRim(material, colorHex) {
         vec2 q = vCausticWorld.xz * 0.085 + vec2(uCausticTime * 0.05, uCausticTime * 0.033);
         float cv = sin(q.x * 6.2831 + sin(q.y * 4.0 + uCausticTime * 0.7))
                  * sin(q.y * 6.2831 + sin(q.x * 3.0 - uCausticTime * 0.5));
-        totalEmissiveRadiance += vec3(0.55, 0.78, 0.85) * pow(max(0.0, cv), 2.0) * max(vCausticUp, 0.0) * 0.18;
+        // Fix round 1 (visual QA): 0.18 was confirmable only as a faint,
+        // marginal brightening in a tight close-up on a large creature
+        // (whale shark) — bumped to the approved ceiling so it reads
+        // clearly without needing a macro lens.
+        totalEmissiveRadiance += vec3(0.55, 0.78, 0.85) * pow(max(0.0, cv), 2.0) * max(vCausticUp, 0.0) * 0.25;
       }`
     );
   };
