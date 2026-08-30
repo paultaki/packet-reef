@@ -29,6 +29,7 @@ export function createPipeline(renderer, scene, camera, onDegrade) {
   let acc = 0;
   let frames = 0;
   let slowStreak = 0;
+  const levelListeners = [];
 
   function degrade() {
     level += 1;
@@ -39,10 +40,14 @@ export function createPipeline(renderer, scene, camera, onDegrade) {
       composer.setPixelRatio(1);
     }
     onDegrade?.(level);
+    for (const fn of levelListeners) fn(level);
   }
 
   return {
     bloom,
+    onLevel(fn) {
+      levelListeners.push(fn);
+    },
     render(dt) {
       // Rolling FPS watchdog — one-way degradation, checked once per window.
       acc += dt;
