@@ -10,6 +10,7 @@ import { Reef } from './fish.js';
 import { createHud } from './hud.js';
 import { createInteraction } from './interact.js';
 import { createAudio } from './audio.js';
+import { createCinema } from './cinema.js';
 
 const mount = document.getElementById('scene');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -60,8 +61,18 @@ soundBtn.addEventListener('click', async () => {
   soundBtn.textContent = audio.isOn() ? '🔊' : '🔇';
 });
 
-// A whale call greets each newly-promoted heavy transfer.
+// Cinema mode (C / 🎬 / 90 s idle): the screensaver tour owns the camera.
+const cinema = createCinema({
+  camera, controls, reef, reduced,
+  onStart: () => interact.clearSelection(),
+  onStop: () => hud.refilter(),
+});
+document.getElementById('cinema-toggle').addEventListener('click', () => cinema.toggle());
+
+// A whale call greets each newly-promoted heavy transfer; a sonar blip
+// greets each new ping (the pufferfish announcing itself).
 let knownWhales = new Set();
+let knownPings = new Set();
 
 let lastInteraction = 0;
 controls.addEventListener('start', () => { lastInteraction = performance.now(); });
@@ -97,6 +108,12 @@ events.addEventListener('sample', (e) => {
   }
   knownWhales = whales;
 
+  const pings = new Set(lastSnapshot.flows.filter((f) => f.cls === 'icmp').map((f) => f.id));
+  for (const id of pings) {
+    if (!knownPings.has(id)) { audio.ping(); break; }
+  }
+  knownPings = pings;
+
   interact.onSample();
 });
 events.addEventListener('status', (e) => hud.setStatus(JSON.parse(e.data)));
@@ -109,6 +126,7 @@ window.__reef = {
   population: () => reef.population(),
   creatures: () => reef.creatures.size,
   corals: () => reef.corals?.size ?? 0,
+  cinema: () => cinema.state(),
 };
 
 // ---- loop ----
@@ -131,12 +149,17 @@ function frame() {
   fx.update(dt, camera);
   interact.update(dt);
 
-  // Gentle cinematic sway when the user isn't driving the camera.
-  if (!reduced.matches && !interact.isFollowing() && performance.now() - lastInteraction > 4000) {
-    camera.position.x += (Math.sin(t * 0.1) * 2.4 - camera.position.x) * dt * 0.3;
-    camera.position.y += (1.5 + Math.sin(t * 0.07) * 1.1 - camera.position.y) * dt * 0.3;
+  cinema.update(dt);
+  if (!cinema.isDriving()) {
+    // Gentle cinematic sway when the user isn't driving the camera.
+    if (!reduced.matches && !interact.isFollowing() && performance.now() - lastInteraction > 4000) {
+      camera.position.x += (Math.sin(t * 0.1) * 2.4 - camera.position.x) * dt * 0.3;
+      camera.position.y += (1.5 + Math.sin(t * 0.07) * 1.1 - camera.position.y) * dt * 0.3;
+    }
+    // OrbitControls.update() clamps the camera to its orbit constraints,
+    // which would fight authored shots — skipped while cinema drives.
+    controls.update();
   }
-  controls.update();
   pipeline.render(dt);
   if (rafLive) requestAnimationFrame(frame);
 }

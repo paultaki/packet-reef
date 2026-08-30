@@ -35,6 +35,7 @@
     <span class="dot" data-state="connecting"></span>
     <span class="status-text">connecting…</span>
     <button id="sound-toggle" aria-label="Toggle sound" title="underwater ambience" data-on="false">🔇</button>
+    <button id="cinema-toggle" aria-label="Start cinema tour" title="cinema tour — also starts on its own when idle (C)">🎬</button>
   </div>
 
   <nav class="hud hud--legend" id="legend" aria-label="Traffic legend">
@@ -84,8 +85,15 @@
   <footer class="hud hud--hint">
     every creature is a real connection · size = live throughput ·
     swims <span class="dir">→</span> downloading, <span class="dir">←</span> uploading ·
-    click a creature to identify it · <kbd>H</kbd> hides the HUD
+    click a creature to identify it · <kbd>H</kbd> hides the HUD · <kbd>C</kbd> cinema tour ·
+    <code>ping</code> anything to summon the pufferfish
   </footer>
+
+  <div id="cinema-overlay" aria-hidden="true">
+    <div class="cine-bar cine-bar--top"></div>
+    <div class="cine-bar cine-bar--bottom"></div>
+    <p id="cine-caption"></p>
+  </div>
 
   <noscript><p class="noscript">Packet Reef needs JavaScript + WebGL.</p></noscript>
   <script type="module" src="/app.js"></script>

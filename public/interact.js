@@ -145,6 +145,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
 
   return {
     isFollowing: () => !!selected,
+    clearSelection: () => select(null),
     onSample() {
       if (!selected) return;
       if (selected.dying && closedAt == null) closedAt = performance.now();

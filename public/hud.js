@@ -198,5 +198,8 @@ export function createHud() {
     update,
     setStatus,
     setPerf(level) { perfLevel = level; },
+    // Re-assert the user's solo/spotlight choices (cinema borrows the
+    // spotlight for its species shots and must hand it back).
+    refilter: applyFilter,
   };
 }

@@ -369,7 +369,7 @@ export const SPECIES = {
   mail:     { css: '#8e9bff', hex: 0x8e9bff, creature: 'Manta ray',  label: 'Mail',            depth: [1, 8],    scale: 1.1,  speed: 2.4, build: manta },
   ntp:      { css: '#b5e48c', hex: 0xb5e48c, creature: 'Sea turtle', label: 'NTP',             depth: [-6, 0],   scale: 1.0,  speed: 1.1, build: turtle },
   vpn:      { css: '#c77dff', hex: 0xc77dff, creature: 'Octopus',    label: 'VPN · Tunnel',    depth: [-10, -5], scale: 1.0,  speed: 1.0, build: octopus },
-  icmp:     { css: '#ffe066', hex: 0xffe066, creature: 'Pufferfish', label: 'ICMP',            depth: [-4, 2],   scale: 0.9,  speed: 1.8, build: pufferfish },
+  icmp:     { css: '#ffe066', hex: 0xffe066, creature: 'Pufferfish', label: 'ICMP · ping',     depth: [-4, 2],   scale: 1.3,  speed: 2.6, build: pufferfish },
   bigflow:  { css: '#e8f4ff', hex: 0xbcd9ea, creature: 'Whale shark', label: 'Heavy transfer', depth: [-2, 5],   scale: 1.6,  speed: 1.6, build: whaleShark },
   tcpOther: { css: '#9fb3c8', hex: 0x9fb3c8, creature: 'Mackerel',   label: 'Other TCP',       depth: [-3, 5],   scale: 0.85, speed: 3.0, build: mackerel },
   udpOther: { css: '#ff6b9d', hex: 0xff6b9d, creature: 'Squid',      label: 'Other UDP',       depth: [-6, 3],   scale: 0.9,  speed: 2.6, build: squid },

@@ -111,6 +111,10 @@ class Creature {
     if (flow.inBps > flow.outBps * 1.3) this.dir = 1;
     else if (flow.outBps > flow.inBps * 1.3) this.dir = -1;
     else this.dir = 0;
+    // Echo request/reply are symmetric, which would read as meandering —
+    // but a terminal ping should be one purposeful courier crossing the
+    // tank, so the pufferfish always swims straight through.
+    if (this.cls === 'icmp') this.dir = 1;
     this.targetScale = this.def.scale * sizeFactor(this.bps);
   }
 
@@ -219,7 +223,25 @@ class Creature {
     }
 
     const speedMul = this.animate(dt, t) * motion;
-    const scl = THREE.MathUtils.lerp(g.scale.x, this.targetScale, dt * 2.5);
+    // Base scale is tracked separately so the sonar puff below can layer a
+    // multiplier on top without feeding back into the lerp.
+    this.scl = THREE.MathUtils.lerp(this.scl ?? g.scale.x, this.targetScale, dt * 2.5);
+    let scl = this.scl;
+
+    // Sonar puff: the pufferfish inflates once per echo cadence and rings
+    // the water — every visible pulse is (about) one ping round-trip.
+    if (this.cls === 'icmp') {
+      this.echoT = (this.echoT ?? Math.random()) + dt;
+      if (this.echoT >= 1.4) {
+        this.echoT = 0;
+        this.puffK = 1;
+        this.fx?.ripple(g.position, this.def.hex);
+      }
+      if (this.puffK > 0) {
+        scl *= 1 + 0.35 * Math.sin(Math.PI * this.puffK);
+        this.puffK = Math.max(0, this.puffK - dt * 1.6);
+      }
+    }
     g.scale.setScalar(Math.max(0.01, scl));
 
     // Heading: downloads → +x, uploads → -x, balanced flows meander —
@@ -232,8 +254,11 @@ class Creature {
     this.yaw = lerpAngle(this.yaw, targetYaw, dt * (schools ? 2.3 : 1.6));
     g.rotation.y = this.yaw;
 
-    // Activity makes a creature visibly faster (capped at ~2x).
-    const rateBoost = 0.7 + Math.min(this.bps / 250_000, 1) * 1.3;
+    // Activity makes a creature visibly faster (capped at ~2x). Pings are
+    // tiny by nature; exempt the courier so it actually crosses the tank.
+    const rateBoost = this.cls === 'icmp'
+      ? 1.25
+      : 0.7 + Math.min(this.bps / 250_000, 1) * 1.3;
     const speed = this.def.speed * speedMul * rateBoost * motion;
     g.position.x += Math.cos(this.yaw) * speed * dt;
     g.position.z += -Math.sin(this.yaw) * speed * 0.55 * dt;

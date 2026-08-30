@@ -34,7 +34,7 @@ npm start          # → http://localhost:7333
 | Octopus | VPN & tunnels (WireGuard, Tailscale, …) |
 | Mackerel | other TCP |
 | Squid | other UDP |
-| Pufferfish | ICMP (reserved for a future packet-capture backend) |
+| Pufferfish | ICMP — run `ping <host>` in any terminal and a courier crosses the tank |
 
 The legend, totals, "top talkers", and the 2-minute tide chart update every
 second from the same data. Drag to orbit; the camera sways gently when idle.
@@ -49,7 +49,23 @@ second from the same data. Drag to orbit; the camera sways gently when idle.
 | Hover a legend row | Spotlight that species (everything else fades) |
 | Click legend rows | Solo one or more species (click again to clear) |
 | `H` | Photo mode (hides the HUD) |
+| `C` or 🎬 | **Cinema tour** — letterboxed auto-touring camera with documentary title cards (wide drifts, whale-shark close-ups, species spotlights, coral-garden dollies). Also starts on its own after 90 s idle, screensaver-style; any input hands the camera back |
 | 🔇 in the status chip | Underwater ambience + whale call on heavy transfers (ElevenLabs-generated, ships in `public/audio/`) |
+
+## Summon the pufferfish
+
+```bash
+ping 8.8.8.8        # a pufferfish enters and swims across the reef
+```
+
+nettop can't see ICMP and `/dev/bpf` needs root, but a running `ping` is a
+*process* — the server watches `ps` (still zero privileges) and synthesizes
+the flow from ping's own flags (default echo ≈ 84 bytes/s each way). The
+courier always swims left → right, puffs up once per echo cadence with a
+sonar ring, and lingers a few seconds after Ctrl-C to finish its crossing.
+Reverse DNS still applies: ping `8.8.8.8` and the inspector says `dns.google`.
+If ChmodBPF (Wireshark) is installed, a tcpdump sidecar measures real ICMP
+bytes instead.
 
 ## Performance
 
