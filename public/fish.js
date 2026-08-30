@@ -23,20 +23,64 @@ const lerpAngle = (a, b, k) => a + angleDelta(a, b) * k;
 const rand = (lo, hi) => lo + Math.random() * (hi - lo);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-function makeTagSprite(text) {
+// Whale name tag: only bigflow creatures ever call this (see setTag call
+// sites below), so it's free to take a richer signature than the plain
+// single-string tag a smaller fish would need. Larger type + a rounded-pill
+// backdrop keep it readable at cinematic distance; the service segment
+// renders in the species color so "what app, what service" reads at a
+// glance instead of as one flat string.
+function makeTagSprite(proc, service, serviceColor) {
   const canvas = document.createElement('canvas');
-  canvas.width = 512; canvas.height = 96;
+  canvas.width = 640; canvas.height = 128;
   const ctx = canvas.getContext('2d');
-  ctx.font = '600 32px "Space Grotesk", system-ui, sans-serif';
-  ctx.textAlign = 'center';
+  const w = canvas.width, h = canvas.height;
+  ctx.font = '600 40px "Space Grotesk", system-ui, sans-serif';
+  ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
+
+  const procText = proc.slice(0, 18);
+  const sepText = service ? '  ·  ' : '';
+  const serviceText = service ? service.slice(0, 20) : '';
+  const procW = ctx.measureText(procText).width;
+  const sepW = sepText ? ctx.measureText(sepText).width : 0;
+  const serviceW = serviceText ? ctx.measureText(serviceText).width : 0;
+  const totalTextW = procW + sepW + serviceW;
+
+  // Rounded-pill backdrop, sized to the text with breathing room.
+  const padX = 30, padY = 14;
+  const pillW = Math.min(w - 8, totalTextW + padX * 2);
+  const pillH = h - padY * 2;
+  const pillX = (w - pillW) / 2;
+  const pillY = (h - pillH) / 2;
+  const r = pillH / 2;
+  ctx.fillStyle = 'rgba(4, 24, 38, 0.55)';
+  ctx.beginPath();
+  ctx.moveTo(pillX + r, pillY);
+  ctx.arcTo(pillX + pillW, pillY, pillX + pillW, pillY + pillH, r);
+  ctx.arcTo(pillX + pillW, pillY + pillH, pillX, pillY + pillH, r);
+  ctx.arcTo(pillX, pillY + pillH, pillX, pillY, r);
+  ctx.arcTo(pillX, pillY, pillX + pillW, pillY, r);
+  ctx.closePath();
+  ctx.fill();
+
+  let x = (w - totalTextW) / 2;
+  const y = h / 2;
   ctx.shadowColor = 'rgba(2, 20, 32, 0.9)';
-  ctx.shadowBlur = 12;
-  ctx.fillStyle = 'rgba(232, 246, 255, 0.95)';
-  ctx.fillText(text.slice(0, 26), 256, 48);
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = 'rgba(232, 246, 255, 0.97)';
+  ctx.fillText(procText, x, y);
+  x += procW;
+  if (serviceText) {
+    ctx.fillStyle = 'rgba(214, 228, 236, 0.85)';
+    ctx.fillText(sepText, x, y);
+    x += sepW;
+    ctx.fillStyle = serviceColor ?? 'rgba(232, 246, 255, 0.97)';
+    ctx.fillText(serviceText, x, y);
+  }
+
   const tex = new THREE.CanvasTexture(canvas);
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
-  sprite.scale.set(7, 1.3, 1);
+  sprite.scale.set(8.5, 1.7, 1);
   return sprite;
 }
 
@@ -60,6 +104,10 @@ class Creature {
     this.dying = false;
     this.dead = false;
     this.targetScale = this.def.scale;
+    // Star-of-the-show entrance: for the first ~1.2s after a bigflow
+    // promotion, the scale-in lerp runs hot so the whale snaps into
+    // presence instead of just eventually growing like everything else.
+    this.heroEntranceT = flow.cls === 'bigflow' ? 0 : null;
 
     this.group.userData.creature = this; // raycast → creature lookup
     this.updateFromFlow(flow);
@@ -79,27 +127,43 @@ class Creature {
     this.group.scale.setScalar(0.01);
 
     if (flow.cls === 'bigflow' && flow.proc) {
-      this.setTag(flow.service ? `${flow.proc} · ${flow.service}` : flow.proc);
+      this.setTag(flow.proc, flow.service);
     }
     scene.add(this.group);
 
-    // Arrival: a soft ripple in the water where the new flow appeared.
-    const def = SPECIES[flow.cls] ?? SPECIES.tcpOther;
-    fx?.ripple(this.group.position, def.hex);
-    fx?.emitBubbles(this.group.position, 3, { spread: 0.5 });
+    if (flow.cls === 'bigflow') {
+      // Entrance moment: the promotion to whale shark is an event, not a
+      // stat change — a big bubble bloom and a triple ripple pulse so it
+      // reads as an arrival even out of the corner of your eye. fx.ripple
+      // is instant, so the "triple" is staggered via setTimeout reading
+      // the group's live position each time (which also means each pulse
+      // lands wherever the whale actually is a beat later, not a fixed
+      // offset — free realism from a moving target).
+      const pos = this.group.position;
+      const hex = this.def.hex;
+      fx?.emitBubbles(pos, 20, { spread: 2.2, rise: 2.0, sizeMul: 1.8 });
+      fx?.ripple(pos, hex);
+      setTimeout(() => fx?.ripple(pos, hex), 150);
+      setTimeout(() => fx?.ripple(pos, hex), 300);
+    } else {
+      // Arrival: a soft ripple in the water where the new flow appeared.
+      fx?.ripple(this.group.position, this.def.hex);
+      fx?.emitBubbles(this.group.position, 3, { spread: 0.5 });
+    }
   }
 
   // Whale name tags refresh when reverse-DNS identifies the service a
   // moment after promotion ("Google Chrome" → "Google Chrome · YouTube").
-  setTag(text) {
-    if (text === this.tagText) return;
-    this.tagText = text;
+  setTag(proc, service) {
+    const key = service ? `${proc}·${service}` : proc;
+    if (key === this.tagText) return;
+    this.tagText = key;
     if (this.tag) {
       this.group.remove(this.tag);
       this.tag.material.map?.dispose();
       this.tag.material.dispose();
     }
-    this.tag = makeTagSprite(text);
+    this.tag = makeTagSprite(proc, service, this.def.css);
     this.tag.position.y = 2.6;
     this.group.add(this.tag);
   }
@@ -236,8 +300,15 @@ class Creature {
     }
 
     // Base scale is tracked separately so the sonar puff below can layer a
-    // multiplier on top without feeding back into the lerp.
-    this.scl = THREE.MathUtils.lerp(this.scl ?? g.scale.x, this.targetScale, dt * 2.5);
+    // multiplier on top without feeding back into the lerp. Hero entrance
+    // runs the lerp hot for its first ~1.2s (see constructor) so the whale
+    // reaches full size fast instead of drifting up like everything else.
+    const scaleRate = this.heroEntranceT != null && this.heroEntranceT < 1.2 ? 4.2 : 2.5;
+    if (this.heroEntranceT != null) {
+      this.heroEntranceT += dt;
+      if (this.heroEntranceT >= 1.2) this.heroEntranceT = null;
+    }
+    this.scl = THREE.MathUtils.lerp(this.scl ?? g.scale.x, this.targetScale, dt * scaleRate);
     let scl = this.scl;
 
     // Sonar puff: the pufferfish inflates once per echo cadence and rings

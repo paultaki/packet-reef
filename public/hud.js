@@ -51,6 +51,28 @@ export function createHud() {
 
   let perfLevel = 0;
 
+  // ---- top-talker hover ↔ tank linkage ----
+  // Rows are rebuilt every second (replaceChildren below), so listeners
+  // live on the UL itself (delegation) rather than per-row — a row's own
+  // listener would be gone a second later even if the mouse never moved.
+  let topHoverCb = null;
+  let lastHoverProc = null;
+
+  el.topList.addEventListener('mouseover', (e) => {
+    const li = e.target.closest('li');
+    if (!li || !el.topList.contains(li)) return;
+    const proc = li.dataset.proc;
+    if (!proc || proc === lastHoverProc) return;
+    lastHoverProc = proc;
+    topHoverCb?.(proc);
+  });
+  el.topList.addEventListener('mouseout', (e) => {
+    const li = e.target.closest('li');
+    if (!li || li.contains(e.relatedTarget)) return;
+    lastHoverProc = null;
+    topHoverCb?.(null);
+  });
+
   function setStatus(status) {
     const state = status.state ?? 'connecting';
     el.statusDot.dataset.state = state;
@@ -184,6 +206,7 @@ export function createHud() {
 
     const procRows = snap.top.map((p) => {
       const li = node('li');
+      li.dataset.proc = p.proc;
       const proc = node('span', 'proc', p.proc);
       proc.title = p.proc;
       li.append(proc, node('span', 'bps', formatRate(p.bps)));
@@ -192,6 +215,15 @@ export function createHud() {
     el.topList.replaceChildren(
       ...(procRows.length ? procRows : [node('li', null, 'all quiet')])
     );
+
+    // The rebuild above swaps DOM nodes out from under the cursor with no
+    // native mouseout — if the hovered proc fell out of the top list,
+    // clear the ghost explicitly instead of leaving it stuck until the
+    // next real mouse move.
+    if (lastHoverProc && !snap.top.some((p) => p.proc === lastHoverProc)) {
+      lastHoverProc = null;
+      topHoverCb?.(null);
+    }
   }
 
   return {
@@ -201,5 +233,9 @@ export function createHud() {
     // Re-assert the user's solo/spotlight choices (cinema borrows the
     // spotlight for its species shots and must hand it back).
     refilter: applyFilter,
+    // Register a callback fired with the proc name on top-talker row
+    // hover, or null on leave. app.js uses this to ghost the reef down to
+    // that process's creatures and ripple them into view.
+    onTopHover(fn) { topHoverCb = fn; },
   };
 }

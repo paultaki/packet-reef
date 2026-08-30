@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildOcean } from './ocean.js';
 import { buildWaterSurface } from './water.js';
-import { setCreatureTime } from './species.js';
+import { setCreatureTime, setSpotlight } from './species.js';
 import { createPipeline } from './effects.js';
 import { createFx } from './fx.js';
 import { Reef } from './fish.js';
@@ -73,6 +73,26 @@ const cinema = createCinema({
 });
 document.getElementById('cinema-toggle').addEventListener('click', () => cinema.toggle());
 
+// Top-talker ↔ tank linkage: hovering a row in the HUD ghosts the reef
+// down to that process's own creatures (across every species it's using —
+// setSpotlight ghosts by class, so the "keep vivid" set is every class
+// those creatures belong to) and gives each a brief ripple so the eye
+// finds them immediately. Leaving restores whatever filter (solo/none)
+// the user actually had active, via hud.refilter().
+hud.onTopHover((procName) => {
+  if (!procName) { hud.refilter(); return; }
+  const matchedClasses = new Set();
+  for (const c of reef.creatures.values()) {
+    if (c.dying || c.flow?.proc !== procName) continue;
+    matchedClasses.add(c.cls);
+    fx.ripple(c.group.position, c.def.hex);
+  }
+  // Nothing currently on screen for this proc (e.g. its flow just expired) —
+  // ghosting the whole reef down to nothing would be a jarring dead-end,
+  // so leave the display as-is rather than blacking it out.
+  if (matchedClasses.size) setSpotlight(matchedClasses);
+});
+
 // A whale call greets each newly-promoted heavy transfer; a sonar blip
 // greets each new ping (the pufferfish announcing itself).
 let knownWhales = new Set();
@@ -117,6 +137,19 @@ events.addEventListener('sample', (e) => {
     if (!knownPings.has(id)) { audio.ping(); break; }
   }
   knownPings = pings;
+
+  // Star of the show: spotlight the single heaviest bigflow, tracking it
+  // as it swims. Only one at a time — clear when nothing currently
+  // qualifies (demoted, or no whale at all this sample).
+  let heaviest = null;
+  for (const flow of lastSnapshot.flows) {
+    if (flow.cls !== 'bigflow') continue;
+    const bps = flow.inBps + flow.outBps;
+    if (!heaviest || bps > heaviest.bps) heaviest = { id: flow.id, bps };
+  }
+  const heaviestCreature = heaviest && reef.creatures.get(heaviest.id);
+  if (heaviestCreature) fx.spotlight(heaviestCreature.group);
+  else fx.clearSpotlight();
 
   interact.onSample();
 });
