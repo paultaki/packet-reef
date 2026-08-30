@@ -11,12 +11,15 @@ const CAP = 150;
 const SCHOOLING = { https: 0.55, dns: 0.5, tcpOther: 0.45, http: 0.3 };
 const ANCHORED = new Set(['local']);
 
-const lerpAngle = (a, b, k) => {
+// Shortest signed angular distance from a to b, in (-PI, PI] — shared by
+// the heading lerp below and the banking yaw-rate calc in update().
+const angleDelta = (a, b) => {
   let d = (b - a) % (Math.PI * 2);
   if (d > Math.PI) d -= Math.PI * 2;
   if (d < -Math.PI) d += Math.PI * 2;
-  return a + d * k;
+  return d;
 };
+const lerpAngle = (a, b, k) => a + angleDelta(a, b) * k;
 const rand = (lo, hi) => lo + Math.random() * (hi - lo);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
@@ -124,7 +127,9 @@ class Creature {
   }
 
   // Per-species idle animation; returns a speed multiplier (squid jets).
-  animate(dt, t) {
+  // speedNorm (0..1, from update()'s rateBoost) scales tail beat amplitude
+  // so a fast-moving fish visibly beats harder, not just moves faster.
+  animate(dt, t, speedNorm = 0) {
     const a = this.group.userData.anim ?? {};
     const rate = a.rate ?? 1;
     const ph = this.phase;
@@ -134,10 +139,18 @@ class Creature {
       return mesh.userData[key];
     };
     switch (a.style) {
-      case 'wiggle':
-        a.tail.rotation.y = base(a.tail, 'y') + Math.sin(t * 6 * rate + ph) * 0.55;
+      case 'wiggle': {
+        const amp = 0.35 + 0.4 * speedNorm;
+        a.tail.rotation.y = base(a.tail, 'y') + Math.sin(t * 6 * rate + ph) * amp;
         this.group.rotation.z = Math.sin(t * 2.2 * rate + ph) * 0.05;
+        // Head-to-tail phase lag: the body yaws opposite the tail beat so
+        // the whole fish reads as one S-curve driving the tail, not a tail
+        // bolted onto a rigid hull. Runs after g.rotation.y = this.yaw is
+        // set in update() (animate() is called after heading now), so this
+        // adds on top of the heading instead of being overwritten by it.
+        this.group.rotation.y += Math.sin(t * 6 * rate + ph + Math.PI) * 0.06;
         break;
+      }
       case 'undulate':
         for (let i = 0; i < a.segments.length; i++) {
           a.segments[i].position.z = Math.sin(t * 3.6 + ph + i * 0.75) * 0.085 * i;
@@ -222,7 +235,6 @@ class Creature {
       return;
     }
 
-    const speedMul = this.animate(dt, t) * motion;
     // Base scale is tracked separately so the sonar puff below can layer a
     // multiplier on top without feeding back into the lerp.
     this.scl = THREE.MathUtils.lerp(this.scl ?? g.scale.x, this.targetScale, dt * 2.5);
@@ -251,14 +263,34 @@ class Creature {
       : this.dir === 1 ? 0
       : this.dir === -1 ? Math.PI
       : this.wanderBase + Math.sin(t * 0.1 + this.phase) * 1.5;
+    const prevYaw = this.yaw;
     this.yaw = lerpAngle(this.yaw, targetYaw, dt * (schools ? 2.3 : 1.6));
     g.rotation.y = this.yaw;
+
+    // Banking: free swimmers roll into turns like aircraft (rotation.x is
+    // roll about the +X facing axis — untouched by the wiggle/bob styles'
+    // rotation.z sway or the pulse style's position.y bob, so it composes
+    // cleanly with all of them). Anchored species (seahorse), the pulse
+    // (jellyfish), tangle (octopus), and coral styles are exempt — they
+    // either can't yaw meaningfully or the roll reads as jitter — and so
+    // is the ICMP courier, which swims a fixed straight line.
+    const style = g.userData.anim?.style;
+    if (this.anchorX == null && this.cls !== 'icmp' && style !== 'pulse' && style !== 'tangle' && style !== 'coral') {
+      const yawRate = dt > 1e-4 ? angleDelta(prevYaw, this.yaw) / dt : 0;
+      const bankTarget = clamp(-yawRate * 0.35, -0.5, 0.5);
+      this.bank = THREE.MathUtils.lerp(this.bank ?? 0, bankTarget, dt * 3);
+      g.rotation.x = this.bank;
+    }
 
     // Activity makes a creature visibly faster (capped at ~2x). Pings are
     // tiny by nature; exempt the courier so it actually crosses the tank.
     const rateBoost = this.cls === 'icmp'
       ? 1.25
       : 0.7 + Math.min(this.bps / 250_000, 1) * 1.3;
+    // animate() runs after rateBoost so tail-beat amplitude (wiggle style)
+    // can scale with how active the flow actually is right now.
+    const speedNorm = clamp((rateBoost - 0.7) / 1.3, 0, 1);
+    const speedMul = this.animate(dt, t, speedNorm) * motion;
     const speed = this.def.speed * speedMul * rateBoost * motion;
     g.position.x += Math.cos(this.yaw) * speed * dt;
     g.position.z += -Math.sin(this.yaw) * speed * 0.55 * dt;

@@ -10,12 +10,15 @@ const GEO = new Map();
 function geo(kind) {
   if (!GEO.has(kind)) {
     GEO.set(kind, {
-      sphere: () => new THREE.SphereGeometry(1, 9, 7),
+      // Bumped for the realism pass (smooth shading now relies on having
+      // enough vertices to interpolate normals across) — still tiny
+      // geometry, cached once and shared across every creature.
+      sphere: () => new THREE.SphereGeometry(1, 16, 12),
       dome: () => new THREE.SphereGeometry(1, 10, 7, 0, Math.PI * 2, 0, Math.PI / 2),
       cone: () => new THREE.ConeGeometry(1, 1, 7),
       cyl: () => new THREE.CylinderGeometry(1, 1, 1, 6),
       box: () => new THREE.BoxGeometry(1, 1, 1),
-      capsule: () => new THREE.CapsuleGeometry(1, 1, 3, 8),
+      capsule: () => new THREE.CapsuleGeometry(1, 1, 6, 12),
       torus: () => new THREE.TorusGeometry(1, 0.28, 6, 10, Math.PI * 1.5),
     }[kind]());
   }
@@ -42,30 +45,54 @@ export function setCreatureTime(t) {
 // Also injects a subtle caustic term — same 2-sin language as the floor
 // shader, sampled at world position and gated to upward-facing skin only —
 // so creatures read as genuinely lit from above, not just rim-lit props.
-function addRim(material, colorHex) {
+//
+// Task 5 folds two more effects into this SAME onBeforeCompile (one replace
+// per chunk, not a second handler chained on top — a second handler would
+// silently clobber whichever one set shader.fragmentShader last):
+//   - Counter-shading: object-space-Y color mix, dark back / light belly,
+//     like real fish. Object-space so it rides with the fish as it banks
+//     rather than reading as a world-fixed stripe.
+//   - Jelly glow (opt-in via `jellyGlow`): fresnel-driven opacity (more
+//     visible edge-on) plus a pulse-brightened emissive term. Jellyfish
+//     materials are cached per-species and shared across every jelly on
+//     screen, so there's no per-creature material to drive from that
+//     creature's own pulse phase — instead every jelly reads the same
+//     shared TIME uniform this file already uses for the caustic term, so
+//     the whole species glows in lockstep: a "bioluminescent chorus" that
+//     costs one shared uniform, not N materials or a per-frame JS loop.
+function addRim(material, colorHex, { jellyGlow = false } = {}) {
   const rim = new THREE.Color(colorHex).lerp(new THREE.Color(0xbfe9ff), 0.6);
+  const belly = new THREE.Color(colorHex).lerp(new THREE.Color(0xdfeef5), 0.45);
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uRimColor = { value: rim };
     shader.uniforms.uCausticTime = TIME;
+    shader.uniforms.uBellyColor = { value: belly };
     // worldpos_vertex's own body is gated behind USE_ENVMAP/USE_SHADOWMAP/etc,
     // none of which these materials set — so it's used only as an anchor
     // point here, not as a source of a `worldPosition` variable to reuse.
     shader.vertexShader = (
-      'varying vec3 vCausticWorld;\nvarying float vCausticUp;\n' + shader.vertexShader
+      'varying vec3 vCausticWorld;\nvarying float vCausticUp;\nvarying float vObjY;\n' + shader.vertexShader
     ).replace(
       '#include <worldpos_vertex>',
       `#include <worldpos_vertex>
       vCausticWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
-      vCausticUp = normalize(mat3(modelMatrix) * objectNormal).y;`
+      vCausticUp = normalize(mat3(modelMatrix) * objectNormal).y;
+      vObjY = position.y;`
     );
     shader.fragmentShader = (
-      'uniform vec3 uRimColor;\nuniform float uCausticTime;\nvarying vec3 vCausticWorld;\nvarying float vCausticUp;\n' + shader.fragmentShader
+      'uniform vec3 uRimColor;\nuniform float uCausticTime;\nuniform vec3 uBellyColor;\nvarying vec3 vCausticWorld;\nvarying float vCausticUp;\nvarying float vObjY;\n' + shader.fragmentShader
     ).replace(
       '#include <emissivemap_fragment>',
       `#include <emissivemap_fragment>
       {
+        // Counter-shading, ahead of the lighting accumulation below so the
+        // mixed albedo is what actually gets lit, not just tinted after.
+        diffuseColor.rgb = mix(uBellyColor, diffuseColor.rgb, smoothstep(-0.4, 0.3, vObjY));
+      }
+      {
         float fres = pow(1.0 - saturate(dot(normalize(normal), normalize(vViewPosition))), 3.0);
         totalEmissiveRadiance += uRimColor * fres * 0.45;
+        ${jellyGlow ? 'diffuseColor.a *= mix(0.55, 1.0, fres);' : ''}
       }
       {
         vec2 q = vCausticWorld.xz * 0.085 + vec2(uCausticTime * 0.05, uCausticTime * 0.033);
@@ -76,18 +103,26 @@ function addRim(material, colorHex) {
         // (whale shark) — bumped to the approved ceiling so it reads
         // clearly without needing a macro lens.
         totalEmissiveRadiance += vec3(0.55, 0.78, 0.85) * pow(max(0.0, cv), 2.0) * max(vCausticUp, 0.0) * 0.25;
-      }`
+      }
+      ${jellyGlow ? `{
+        // Chorus pulse: brightens in sync with the contraction beat via the
+        // shared clock (see function comment above for why it's shared).
+        float jellyPulse = sin(uCausticTime * 2.0) * 0.5 + 0.5;
+        totalEmissiveRadiance *= 1.0 + jellyPulse * 0.6;
+      }` : ''}`
     );
   };
 }
 
 function mat(color, opts = {}) {
-  const key = `${currentCls}|${color}|${opts.transparent ? opts.opacity : 1}|${opts.emissive ?? 0}|${opts.mapName ?? ''}`;
+  const key = `${currentCls}|${color}|${opts.transparent ? opts.opacity : 1}|${opts.emissive ?? 0}|${opts.mapName ?? ''}|${opts.flat ? 'f' : ''}|${opts.jellyGlow ? 'j' : ''}`;
   if (!MATS.has(key)) {
     const material = new THREE.MeshStandardMaterial({
       color,
       map: opts.map ?? null,
-      flatShading: true,
+      // Organic bodies get smooth shading; only coral (and ocean.js's
+      // rocks, untouched here) keep the faceted low-poly look.
+      flatShading: !!opts.flat,
       roughness: 0.65,
       metalness: 0.05,
       emissive: opts.emissive ?? 0x000000,
@@ -97,7 +132,7 @@ function mat(color, opts = {}) {
       side: opts.side ?? THREE.FrontSide,
       depthWrite: opts.transparent ? false : true,
     });
-    addRim(material, color);
+    addRim(material, color, { jellyGlow: !!opts.jellyGlow });
     MATS.set(key, material);
     if (!SPECIES_MATS.has(currentCls)) SPECIES_MATS.set(currentCls, []);
     SPECIES_MATS.get(currentCls).push({
@@ -178,9 +213,9 @@ function tetra(c) {
 
 function jellyfish(c) {
   const g = new THREE.Group();
-  const dome = m('dome', c, { s: [0.8, 0.7, 0.8], o: { transparent: true, opacity: 0.5, emissive: c, emissiveIntensity: 0.5, side: THREE.DoubleSide } });
+  const dome = m('dome', c, { s: [0.8, 0.7, 0.8], o: { transparent: true, opacity: 0.5, emissive: c, emissiveIntensity: 0.5, side: THREE.DoubleSide, jellyGlow: true } });
   g.add(dome);
-  g.add(m('sphere', c, { p: [0, 0.18, 0], s: [0.3, 0.22, 0.3], o: { transparent: true, opacity: 0.85, emissive: c, emissiveIntensity: 0.9 } }));
+  g.add(m('sphere', c, { p: [0, 0.18, 0], s: [0.3, 0.22, 0.3], o: { transparent: true, opacity: 0.85, emissive: c, emissiveIntensity: 0.9, jellyGlow: true } }));
   const tentacles = [];
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
@@ -313,21 +348,24 @@ function squid(c) {
 }
 
 // Whale sharks earn a procedural spot pattern — their signature.
+// 256px (up from 128) with size-varied spots reads noticeably better at the
+// close-orbit distance a creature this large invites.
 let spotsTex = null;
 function spotsTexture() {
   if (spotsTex) return spotsTex;
   const c = document.createElement('canvas');
-  c.width = c.height = 128;
+  c.width = c.height = 256;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#7e9fb4';
-  ctx.fillRect(0, 0, 128, 128);
+  ctx.fillRect(0, 0, 256, 256);
   ctx.fillStyle = 'rgba(220, 238, 248, 0.8)';
-  for (let row = 0; row < 10; row++) {
-    for (let col = 0; col < 10; col++) {
-      const x = col * 13 + (row % 2 ? 6 : 0) + 3;
-      const y = row * 13 + 5;
+  for (let row = 0; row < 14; row++) {
+    for (let col = 0; col < 14; col++) {
+      const x = col * 18.5 + (row % 2 ? 9 : 0) + 5;
+      const y = row * 18.5 + 8;
+      const size = 2 + Math.random() * 3.2;
       ctx.beginPath();
-      ctx.arc(x, y, 1.5 + ((row * 7 + col * 3) % 3) * 0.5, 0, Math.PI * 2);
+      ctx.arc(x, y, size, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -344,11 +382,31 @@ function whaleShark(c) {
     o: { map: spotsTexture(), mapName: 'spots' },
   }));
   g.add(m('capsule', 0xcfe8f5, { p: [0, -0.5, 0], r: [0, 0, RZ], s: [0.85, 1.45, 0.6] }));
+  // Head-widen: whale sharks read as a blunt, flat-fronted wall of a head,
+  // not a tapered torpedo — a short, wide capsule bulges the silhouette
+  // forward of the body without needing a bespoke head geometry.
+  g.add(m('capsule', 0xa8c4d6, { p: [1.55, -0.05, 0], r: [0, 0, RZ], s: [0.98, 0.5, 1.1] }));
   const tail = m('cone', c, { p: [-2.15, 0.2, 0], r: [0, 0, -RZ], s: [0.16, 0.9, 1.1] });
   g.add(tail);
+  // Vertical tail fluke: two lobes at the tip instead of one symmetric cone
+  // — the upper lobe reads bigger, matching a real shark's heterocercal tail.
+  g.add(m('cone', c, { p: [-2.85, 0.55, 0], r: [0, 0, -1.9], s: [0.12, 0.55, 0.35] }));
+  g.add(m('cone', c, { p: [-2.85, -0.15, 0], r: [0, 0, -1.2], s: [0.12, 0.42, 0.28] }));
   g.add(m('cone', c, { p: [-0.2, 1.0, 0], r: [0, 0, -0.4], s: [0.5, 0.8, 0.12] }));
   g.add(m('cone', c, { p: [0.4, -0.5, 0.9], r: [1.3, 0, -0.6], s: [0.5, 0.7, 0.1] }));
   g.add(m('cone', c, { p: [0.4, -0.5, -0.9], r: [-1.3, 0, -0.6], s: [0.5, 0.7, 0.1] }));
+  // Mouth slit: whale sharks feed with a wide, near-terminal mouth.
+  g.add(m('box', 0x162229, { p: [2.05, -0.55, 0], s: [0.1, 0.07, 0.55] }));
+  // Gill slits: three per side, just behind the head.
+  for (const side of [1, -1]) {
+    for (let i = 0; i < 3; i++) {
+      g.add(m('box', 0x33454f, {
+        p: [1.02 - i * 0.19, 0.05, side * 0.85],
+        r: [0, 0, side * 0.12],
+        s: [0.05, 0.42, 0.045],
+      }));
+    }
+  }
   eyes(g, 1.55, 0.1, 0.55, 0.08);
   g.userData.anim = { style: 'wiggle', tail, rate: 0.45 };
   return g;
@@ -366,10 +424,10 @@ function coral(c) {
       p: [Math.cos(a) * 0.28, h / 2, Math.sin(a) * 0.28],
       r: [Math.sin(a) * lean, 0, -Math.cos(a) * lean],
       s: [0.1 + Math.random() * 0.06, h, 0.1 + Math.random() * 0.06],
-      o: { emissive: c, emissiveIntensity: 0.18 },
+      o: { emissive: c, emissiveIntensity: 0.18, flat: true },
     }));
   }
-  g.add(m('sphere', 0xffc9a3, { p: [0, 0.16, 0], s: [0.34, 0.2, 0.34] }));
+  g.add(m('sphere', 0xffc9a3, { p: [0, 0.16, 0], s: [0.34, 0.2, 0.34], o: { flat: true } }));
   g.userData.anim = { style: 'coral' };
   return g;
 }
