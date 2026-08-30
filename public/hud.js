@@ -82,7 +82,7 @@ export function createHud() {
     const eco = perfLevel > 0 ? ' · eco' : '';
     const pausedFlag = paused ? ' · paused' : '';
     el.statusText.textContent =
-      state === 'live' ? `live · nettop${eco}${pausedFlag}`
+      state === 'live' ? `live${eco}${pausedFlag}`
       : state === 'reconnecting' ? 'capture reconnecting…'
       : 'connecting…';
   }

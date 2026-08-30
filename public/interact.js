@@ -131,6 +131,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
     el.creature.textContent = def.creature;
     el.cls.textContent = def.label;
     el.proc.textContent = flow.proc ?? '—';
+    el.proc.title = flow.procRaw && flow.procRaw !== flow.proc ? flow.procRaw : '';
     el.service.textContent = flow.service ?? '—';
     el.remote.textContent = flow.remote ?? 'local broadcast';
     el.rateIn.textContent = formatRate(flow.inBps ?? 0);
