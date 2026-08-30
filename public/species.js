@@ -156,11 +156,17 @@ function mat(color, opts = {}) {
   return MATS.get(key);
 }
 
+// Tracked so fish.js can ask "is my species ghosted right now?" for the
+// accessory meshes, which deliberately don't register in SPECIES_MATS (see
+// accessories.js) and so need their own visibility toggle — see isGhosted.
+let activeSpotlight = null;
+
 /**
  * Spotlight: pass a Set of class ids to keep vivid (everything else fades
  * to a ghost), or null to restore the whole reef.
  */
 export function setSpotlight(active) {
+  activeSpotlight = active;
   for (const [cls, entries] of SPECIES_MATS) {
     const on = !active || active.has(cls);
     for (const { material, base } of entries) {
@@ -169,6 +175,15 @@ export function setSpotlight(active) {
       material.depthWrite = on ? base.depthWrite : false;
     }
   }
+}
+
+// Service accessories stay opaque by construction (their own materials
+// never join SPECIES_MATS), so without this a ghosted body would leave its
+// headphones/glasses/etc. fully visible and floating — worse than just
+// hiding them along with the rest of the creature. fish.js uses this to
+// toggle accessory mesh visibility in step with the body's ghost state.
+export function isGhosted(cls) {
+  return activeSpotlight != null && !activeSpotlight.has(cls);
 }
 
 function m(kind, color, { p = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], o = {} } = {}) {

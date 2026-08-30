@@ -6,6 +6,9 @@ import * as THREE from 'three';
 const BUBBLE_POOL = 240;
 const RIPPLE_POOL = 10;
 const RIPPLE_LIFE = 0.9;
+const GLYPH_POOL = 24;
+const GLYPH_LIFE = 2; // seconds
+const GLYPH_RISE = 1.5; // units, over GLYPH_LIFE
 
 // Whale-shark spotlight: a soft cone from above + a floor pool of light,
 // both tracking the promoted flow's creature. FLOOR_Y mirrors ocean.js's
@@ -60,6 +63,30 @@ function floorPoolTexture() {
   ctx.fillRect(0, 0, 128, 128);
   poolTex = new THREE.CanvasTexture(c);
   return poolTex;
+}
+
+// Glyph sprites (service accessory particles, e.g. Spotify's rising ♪) share
+// one canvas texture per char+color pair — cheap to build, so cached forever
+// rather than pooled/evicted; the accessory table (accessories.js) only ever
+// asks for a handful of distinct char/color combos.
+const glyphTexCache = new Map();
+function glyphTexture(char, color) {
+  const key = `${char}|${color}`;
+  let tex = glyphTexCache.get(key);
+  if (tex) return tex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.font = '600 44px "Space Grotesk", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = color;
+  ctx.fillText(char, 32, 34);
+  tex = new THREE.CanvasTexture(c);
+  glyphTexCache.set(key, tex);
+  return tex;
 }
 
 export function createFx(scene) {
@@ -118,6 +145,30 @@ export function createFx(scene) {
     r.mesh.visible = true;
     r.mesh.position.copy(pos);
     r.mesh.material.color.setHex(colorHex);
+  }
+
+  // ---- glyphs (service accessory particles: ♪ notes, etc.) ----
+  const glyphs = [];
+  for (let i = 0; i < GLYPH_POOL; i++) {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false, opacity: 0 }));
+    sprite.scale.set(0.55, 0.55, 1);
+    sprite.visible = false;
+    scene.add(sprite);
+    glyphs.push({ sprite, age: Infinity, baseX: 0, baseY: 0, baseZ: 0, swayPhase: 0 });
+  }
+  let glyphCursor = 0;
+
+  function emitGlyph(pos, char, cssColor) {
+    const g = glyphs[glyphCursor];
+    glyphCursor = (glyphCursor + 1) % GLYPH_POOL;
+    g.age = 0;
+    g.baseX = pos.x; g.baseY = pos.y; g.baseZ = pos.z;
+    g.swayPhase = Math.random() * Math.PI * 2;
+    g.sprite.material.map = glyphTexture(char, cssColor);
+    g.sprite.material.needsUpdate = true;
+    g.sprite.material.opacity = 1;
+    g.sprite.position.set(pos.x, pos.y, pos.z);
+    g.sprite.visible = true;
   }
 
   // ---- spotlight (one at a time — it's a title, not a decoration) ----
@@ -197,7 +248,23 @@ export function createFx(scene) {
       r.mesh.material.opacity = 0.45 * (1 - k);
       r.mesh.lookAt(camera.position);
     }
+
+    for (const g of glyphs) {
+      if (g.age > GLYPH_LIFE) continue;
+      g.age += dt;
+      const k = g.age / GLYPH_LIFE;
+      if (k >= 1) {
+        g.sprite.visible = false;
+        continue;
+      }
+      g.sprite.position.set(
+        g.baseX + Math.sin(g.swayPhase + k * Math.PI * 2) * 0.12,
+        g.baseY + GLYPH_RISE * k,
+        g.baseZ
+      );
+      g.sprite.material.opacity = 1 - k;
+    }
   }
 
-  return { update, emitBubbles, ripple, spotlight, clearSpotlight };
+  return { update, emitBubbles, ripple, spotlight, clearSpotlight, emitGlyph };
 }

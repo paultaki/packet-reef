@@ -3,7 +3,8 @@
 // lockstep with the server's snapshot every second.
 
 import * as THREE from 'three';
-import { SPECIES, buildCreature } from './species.js';
+import { SPECIES, buildCreature, isGhosted } from './species.js';
+import { accessoryFor, headExtent } from './accessories.js';
 
 const BOUNDS_X = 36;
 const Z_RANGE = [-15, 7];
@@ -22,6 +23,9 @@ const angleDelta = (a, b) => {
 const lerpAngle = (a, b, k) => a + angleDelta(a, b) * k;
 const rand = (lo, hi) => lo + Math.random() * (hi - lo);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+const GLYPH_INTERVAL = 2.5; // seconds between accessory particle emits
+const _glyphWorld = new THREE.Vector3(); // scratch, reused across creatures
 
 // Whale name tag: only bigflow creatures ever call this (see setTag call
 // sites below), so it's free to take a richer signature than the plain
@@ -104,6 +108,7 @@ class Creature {
     this.dying = false;
     this.dead = false;
     this.targetScale = this.def.scale;
+    this.accessory = null; // { meshes, headX, glyph, glyphColor, glyphAcc } once identified
     // Hover/selection legibility (interact.js owns these booleans; this
     // Creature owns the lerp/ripple mechanics, same split as the icmp puff).
     this.hovered = false;
@@ -198,6 +203,18 @@ class Creature {
       this.scl = this.group.scale.x;
     }
     this.flow = flow; // kept for the inspector
+    // Service accessory: attaches once, the first time the flow's service
+    // (or friendly proc name — see accessoryFor's doc comment) matches the
+    // table. Services don't un-resolve mid-flow, so there's no detach path;
+    // dispose() below tears it down along with the rest of the creature.
+    if (!this.accessory) {
+      const acc = accessoryFor(flow.service, flow.proc);
+      if (acc) {
+        const headX = headExtent(this.group);
+        const meshes = acc.build(this.group, headX, this.def.scale);
+        this.accessory = { meshes, headX, glyph: acc.glyph, glyphColor: acc.glyphColor, glyphAcc: 0 };
+      }
+    }
     if (this.cls === 'bigflow' && flow.proc) {
       this.setTag(flow.proc, flow.service);
     }
@@ -431,6 +448,31 @@ class Creature {
       }
     }
 
+    // Accessory: hide in step with the body when the legend ghosts this
+    // species (accessory materials deliberately don't join SPECIES_MATS —
+    // see accessories.js — so without this they'd stay fully opaque and
+    // float there next to an almost-invisible fish, which reads worse than
+    // just disappearing with it). Particles are damped by the reduced-
+    // motion multiplier same as everything else, and skipped outright below
+    // 0.5 (covers both reduced-motion's fixed 0.35 and the near-freeze 0.05
+    // used while paused) — ambient particles have no business animating
+    // when the reef itself has been told to hold still, or emitting from an
+    // accessory that's currently hidden.
+    if (this.accessory) {
+      const ghosted = isGhosted(this.cls);
+      for (const mo of this.accessory.meshes) mo.visible = !ghosted;
+      if (this.accessory.glyph) {
+        this.accessory.glyphAcc += dt * motion;
+        if (!ghosted && motion >= 0.5 && this.accessory.glyphAcc >= GLYPH_INTERVAL) {
+          this.accessory.glyphAcc = 0;
+          g.updateMatrixWorld();
+          _glyphWorld.set(this.accessory.headX, 0.4, 0);
+          g.localToWorld(_glyphWorld);
+          this.fx?.emitGlyph(_glyphWorld, this.accessory.glyph, this.accessory.glyphColor);
+        }
+      }
+    }
+
     // Sea turtles surface for air now and then (NTP keeps time; turtles
     // keep breathing schedules).
     if (this.cls === 'ntp') {
@@ -479,11 +521,19 @@ class Creature {
       if (o.isSprite) {
         o.material.map?.dispose();
         o.material.dispose();
-      } else if (o.isMesh && o.geometry?.attributes && !seen.has(o.geometry)) {
+        return;
+      }
+      if (!o.isMesh) return;
+      if (o.geometry?.attributes && o.userData.ownGeo && !seen.has(o.geometry)) {
         // Only dispose per-creature geometry (manta wings); shared unit
         // primitives in the species cache must survive.
-        if (o.userData.ownGeo) { o.geometry.dispose(); seen.add(o.geometry); }
+        o.geometry.dispose();
+        seen.add(o.geometry);
       }
+      // Accessory meshes (accessories.js) build their own per-instance
+      // material but share module-level unit geometry across every
+      // accessory — so only the material needs disposing here.
+      if (o.userData.accessoryOwned) o.material.dispose();
     });
   }
 }
