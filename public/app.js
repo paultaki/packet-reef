@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildOcean } from './ocean.js';
 import { buildWaterSurface } from './water.js';
+import { setCreatureTime } from './species.js';
 import { createPipeline } from './effects.js';
 import { createFx } from './fx.js';
 import { Reef } from './fish.js';
@@ -45,6 +46,9 @@ const pipeline = createPipeline(renderer, scene, camera, (level) => {
   console.info(`[reef] performance mode ${level} engaged`);
   hud.setPerf(level);
 });
+// Shed the pricier of the two caustic layers under sustained low FPS; the
+// creature term (species.js) is cheap enough to keep at every level.
+pipeline.onLevel((level) => ocean.setQuality(level));
 
 // Per-flow rate history for the inspector sparkline (last 60 samples).
 const histories = new Map();
@@ -133,6 +137,10 @@ window.__reef = {
 
 let last = performance.now();
 let t = 0;
+// Separate clock for creature caustics (species.js), accumulated by
+// dt * motion like ocean.js's floor caustics — reduced-motion should slow
+// the shimmer down, not just leave t alone and dim it.
+let causticT = 0;
 let rafLive = true;
 
 function frame() {
@@ -142,12 +150,14 @@ function frame() {
   t += dt;
   const motion = reduced.matches ? 0.35 : 1;
   reef.motion = motion;
+  causticT += dt * motion;
 
   ocean.update(dt, t, motion);
   water.update(t, camera);
   reef.update(dt, t);
   fx.update(dt, camera);
   interact.update(dt);
+  setCreatureTime(causticT);
 
   cinema.update(dt);
   if (!cinema.isDriving()) {

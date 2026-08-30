@@ -32,23 +32,61 @@ function backdrop() {
   return new THREE.Mesh(geometry, material);
 }
 
-function causticsTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 256;
-  const ctx = c.getContext('2d');
-  ctx.globalCompositeOperation = 'lighter';
-  for (let i = 0; i < 60; i++) {
-    const x = Math.random() * 256, y = Math.random() * 256, r = 14 + Math.random() * 30;
-    ctx.strokeStyle = `rgba(170, 235, 255, ${0.05 + Math.random() * 0.1})`;
-    ctx.lineWidth = 1.5 + Math.random() * 2;
-    ctx.beginPath();
-    ctx.arc(x, y, r, Math.random() * Math.PI * 2, Math.random() * Math.PI * 2 + 2.5);
-    ctx.stroke();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 3);
-  return tex;
+// Floor: 2-octave layered-sine pseudo-voronoi caustics, animated in the
+// fragment shader instead of scrolling a canvas texture. No texture fetch,
+// fixed 2-iteration loop, and it respects scene fog manually (fog chunks
+// are only auto-included for the built-in materials, not a bare
+// ShaderMaterial) so the floor still melts into the backdrop at distance
+// instead of drawing a hard horizon seam.
+function floorMaterial() {
+  return new THREE.ShaderMaterial({
+    fog: true,
+    uniforms: {
+      uTime: { value: 0 },
+      uIntensity: { value: 0.5 },
+      // Sand tone tuned to read like the old MeshStandardMaterial(0x32474a)
+      // under this scene's hemi/directional/ambient rig — brighter than the
+      // raw hex because this shader owns lighting outright, there's no PBR
+      // pass behind it.
+      uSand: { value: new THREE.Color(0x4d6c70) },
+      // fog:true only gets the FOG_EXP2 #define and the fog_* GLSL chunks
+      // for free — three.js still expects these entries to already exist
+      // on material.uniforms so its per-frame refresh can write into them.
+      fogColor: { value: new THREE.Color() },
+      fogDensity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorld;
+      #include <fog_pars_vertex>
+      void main() {
+        vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSand;
+      uniform float uTime;
+      uniform float uIntensity;
+      varying vec3 vWorld;
+      #include <fog_pars_fragment>
+      void main() {
+        vec2 p = vWorld.xz * 0.085;
+        float c = 0.0;
+        for (int i = 0; i < 2; i++) {
+          float s = i == 0 ? 1.0 : 1.9;
+          vec2 q = p * s + vec2(uTime * 0.05 * s, uTime * 0.033 * s);
+          float v = sin(q.x * 6.2831 + sin(q.y * 4.0 + uTime * 0.7))
+                  * sin(q.y * 6.2831 + sin(q.x * 3.0 - uTime * 0.5));
+          c += pow(max(0.0, v), 2.0) * (i == 0 ? 0.7 : 0.45);
+        }
+        vec3 col = uSand + vec3(0.55, 0.78, 0.85) * c * uIntensity;
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+  });
 }
 
 function pointsCloud(count, { color, size, opacity, spawn }) {
@@ -78,33 +116,15 @@ export function buildOcean(scene) {
   scene.add(sun);
   scene.add(new THREE.AmbientLight(0x1c4a5e, 0.5));
 
-  // Floor + caustic shimmer (two counter-scrolling additive layers).
+  // Floor: sand + animated procedural caustics in one shader pass.
   // Big enough that the far edge sits past the fog melt distance —
   // otherwise the floor/backdrop seam draws a hard horizon line.
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(320, 170),
-    new THREE.MeshStandardMaterial({ color: 0x32474a, roughness: 1 })
-  );
+  const floorMat = floorMaterial();
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(320, 170), floorMat);
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = FLOOR_Y;
   scene.add(floor);
-
-  const causticLayers = [];
-  for (const [speed, opacity] of [[0.012, 0.13], [-0.009, 0.09]]) {
-    const tex = causticsTexture();
-    tex.repeat.set(7, 7);
-    const layer = new THREE.Mesh(
-      new THREE.PlaneGeometry(320, 170),
-      new THREE.MeshBasicMaterial({
-        map: tex, transparent: true, opacity,
-        blending: THREE.AdditiveBlending, depthWrite: false,
-      })
-    );
-    layer.rotation.x = -Math.PI / 2;
-    layer.position.y = FLOOR_Y + 0.06 + causticLayers.length * 0.03;
-    scene.add(layer);
-    causticLayers.push({ tex, speed });
-  }
+  let causticTime = 0;
 
   // God-ray shafts.
   const shafts = [];
@@ -174,7 +194,10 @@ export function buildOcean(scene) {
   }
 
   function update(dt, t, motion) {
-    for (const { tex, speed } of causticLayers) tex.offset.x += speed * dt * 60 * 0.016 * motion;
+    // Accumulate on its own clock (rather than reading t directly) so
+    // reduced-motion scales the caustic *speed*, not just amplitude.
+    causticTime += dt * motion;
+    floorMat.uniforms.uTime.value = causticTime;
 
     for (const s of shafts) {
       s.mesh.rotation.z = s.base + Math.sin(t * 0.12 + s.ph) * 0.03 * motion;
@@ -208,5 +231,13 @@ export function buildOcean(scene) {
     }
   }
 
-  return { update };
+  // Pipeline calls this on every FPS-watchdog degradation step (Task 2's
+  // onLevel hook). Floor caustics are the priciest of the two shed here —
+  // the creature caustic term stays on at every level (species.js), since
+  // it's only 4 ALU ops per fragment.
+  function setQuality(level) {
+    floorMat.uniforms.uIntensity.value = level < 1 ? 0.5 : 0;
+  }
+
+  return { update, setQuality };
 }

@@ -28,18 +28,50 @@ const MATS = new Map();
 const SPECIES_MATS = new Map(); // cls -> [{ material, base }]
 let currentCls = 'shared';
 
+// Shared clock for the creature caustic term below. Every species material
+// reads this exact object as its `uCausticTime` uniform, so one write here
+// each frame (setCreatureTime) animates the whole reef with no per-material
+// loop — mirrors how the floor shader in ocean.js takes its uTime.
+const TIME = { value: 0 };
+export function setCreatureTime(t) {
+  TIME.value = t;
+}
+
 // Fresnel rim: a cool backlit edge that lifts creatures off the deep water.
 // Injected after normal_fragment so it works with flat-shaded normals.
+// Also injects a subtle caustic term — same 2-sin language as the floor
+// shader, sampled at world position and gated to upward-facing skin only —
+// so creatures read as genuinely lit from above, not just rim-lit props.
 function addRim(material, colorHex) {
   const rim = new THREE.Color(colorHex).lerp(new THREE.Color(0xbfe9ff), 0.6);
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uRimColor = { value: rim };
-    shader.fragmentShader = ('uniform vec3 uRimColor;\n' + shader.fragmentShader).replace(
+    shader.uniforms.uCausticTime = TIME;
+    // worldpos_vertex's own body is gated behind USE_ENVMAP/USE_SHADOWMAP/etc,
+    // none of which these materials set — so it's used only as an anchor
+    // point here, not as a source of a `worldPosition` variable to reuse.
+    shader.vertexShader = (
+      'varying vec3 vCausticWorld;\nvarying float vCausticUp;\n' + shader.vertexShader
+    ).replace(
+      '#include <worldpos_vertex>',
+      `#include <worldpos_vertex>
+      vCausticWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+      vCausticUp = normalize(mat3(modelMatrix) * objectNormal).y;`
+    );
+    shader.fragmentShader = (
+      'uniform vec3 uRimColor;\nuniform float uCausticTime;\nvarying vec3 vCausticWorld;\nvarying float vCausticUp;\n' + shader.fragmentShader
+    ).replace(
       '#include <emissivemap_fragment>',
       `#include <emissivemap_fragment>
       {
         float fres = pow(1.0 - saturate(dot(normalize(normal), normalize(vViewPosition))), 3.0);
         totalEmissiveRadiance += uRimColor * fres * 0.45;
+      }
+      {
+        vec2 q = vCausticWorld.xz * 0.085 + vec2(uCausticTime * 0.05, uCausticTime * 0.033);
+        float cv = sin(q.x * 6.2831 + sin(q.y * 4.0 + uCausticTime * 0.7))
+                 * sin(q.y * 6.2831 + sin(q.x * 3.0 - uCausticTime * 0.5));
+        totalEmissiveRadiance += vec3(0.55, 0.78, 0.85) * pow(max(0.0, cv), 2.0) * max(vCausticUp, 0.0) * 0.18;
       }`
     );
   };
