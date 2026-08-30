@@ -12,6 +12,7 @@ import { createHud } from './hud.js';
 import { createInteraction } from './interact.js';
 import { createAudio } from './audio.js';
 import { createCinema } from './cinema.js';
+import { createTimeline } from './timeline.js';
 
 const mount = document.getElementById('scene');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -101,16 +102,63 @@ let knownPings = new Set();
 let lastInteraction = 0;
 controls.addEventListener('start', () => { lastInteraction = performance.now(); });
 
+let lastSnapshot = null;
+
+// ---- pause + 2-minute rewind ----
+//
+// The tide chart doubles as a scrubber over the last 120 SSE snapshots.
+// The ring buffer (timeline.js) keeps recording in the background even
+// while paused, so releasing the scrub at the live edge — or pressing
+// space again — snaps straight back to *current* live data rather than
+// stale data from the moment pause was pressed.
+
+const timeline = createTimeline({ capacity: 120 });
+let paused = false;
+
+// Applies one snapshot (live or replayed) to the reef + HUD stats.
+function applySnapshotToScene(snap) {
+  reef.applySnapshot(snap);
+  reef.applyListeners(snap.listeners);
+  hud.updateStats(snap);
+}
+
+function setPaused(next) {
+  paused = next;
+  hud.setPaused(paused);
+  if (!paused) {
+    hud.resumeLive();
+    if (lastSnapshot) applySnapshotToScene(lastSnapshot);
+  }
+}
+
+function togglePause() {
+  setPaused(!paused);
+}
+
+// Space toggles pause. Guarded to the body (no inputs exist yet, but this
+// keeps a future text field from fighting it) and lets cinema mode's own
+// keydown handler stop the tour first (any non-'c' key resets its idle
+// timer and exits an active tour past the grace period) — space then also
+// pauses on top of that.
+addEventListener('keydown', (e) => {
+  if (e.code !== 'Space' && e.key !== ' ') return;
+  if (e.target !== document.body) return;
+  e.preventDefault();
+  togglePause();
+});
+
 // ---- live data ----
 
-let lastSnapshot = null;
 const events = new EventSource('/events');
 
 events.addEventListener('sample', (e) => {
   lastSnapshot = JSON.parse(e.data);
-  reef.applySnapshot(lastSnapshot);
-  reef.applyListeners(lastSnapshot.listeners);
-  hud.update(lastSnapshot);
+  timeline.push(lastSnapshot);
+  hud.pushTide(lastSnapshot);
+
+  if (paused) return; // still recording (above); just not driving the scene
+
+  applySnapshotToScene(lastSnapshot);
 
   const live = new Set();
   for (const flow of lastSnapshot.flows) {
@@ -157,6 +205,21 @@ events.addEventListener('status', (e) => hud.setStatus(JSON.parse(e.data)));
 events.onerror = () => hud.setStatus({ state: 'reconnecting' });
 events.onopen = () => { if (!lastSnapshot) hud.setStatus({ state: 'connecting' }); };
 
+// Dragging the tide chart scrubs the last 120 snapshots. Every drag tick
+// (and every release short of the live edge) auto-pauses and replays that
+// frame onto the reef + HUD; releasing at the live edge (fn(null)) resumes.
+hud.onScrub((i) => {
+  if (i == null) { setPaused(false); return; }
+  const snap = timeline.at(i);
+  if (!snap) return;
+  if (!paused) { paused = true; hud.setPaused(true); }
+  applySnapshotToScene(snap);
+  // Replayed frames don't touch per-flow rate history or the whale/ping
+  // cue trackers (knownWhales/knownPings) — those are live-only concerns;
+  // scrubbing the past shouldn't spam cues or corrupt the sparkline.
+  interact.onSample();
+});
+
 // Debug/verification hook (used by automated tests and curious humans).
 window.__reef = {
   get snapshot() { return lastSnapshot; },
@@ -182,7 +245,10 @@ function frame() {
   last = now;
   t += dt;
   const motion = reduced.matches ? 0.35 : 1;
-  reef.motion = motion;
+  // Paused: creatures hold nearly still (not a hard freeze — a faint drift
+  // reads as "alive," not "stuck") regardless of the reduced-motion
+  // multiplier, which only applies while actually live.
+  reef.motion = paused ? 0.05 : motion;
   causticT += dt * motion;
 
   ocean.update(dt, t, motion);

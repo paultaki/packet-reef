@@ -50,6 +50,7 @@ export function createHud() {
   })();
 
   let perfLevel = 0;
+  let paused = false;
 
   // ---- top-talker hover ↔ tank linkage ----
   // Rows are rebuilt every second (replaceChildren below), so listeners
@@ -73,14 +74,22 @@ export function createHud() {
     topHoverCb?.(null);
   });
 
-  function setStatus(status) {
-    const state = status.state ?? 'connecting';
+  let lastStatus = { state: 'connecting' };
+
+  function renderStatus() {
+    const state = lastStatus.state ?? 'connecting';
     el.statusDot.dataset.state = state;
     const eco = perfLevel > 0 ? ' · eco' : '';
+    const pausedFlag = paused ? ' · paused' : '';
     el.statusText.textContent =
-      state === 'live' ? `live · nettop${eco}`
+      state === 'live' ? `live · nettop${eco}${pausedFlag}`
       : state === 'reconnecting' ? 'capture reconnecting…'
       : 'connecting…';
+  }
+
+  function setStatus(status) {
+    lastStatus = status;
+    renderStatus();
   }
 
   // ---- legend with spotlight (hover) and solo (click) ----
@@ -156,8 +165,18 @@ export function createHud() {
   }
 
   // ---- tide chart: last 2 minutes of bandwidth, stacked by class ----
+  //
+  // `tide` is pushed on *every* SSE tick regardless of pause state (via
+  // pushTide, called unconditionally by app.js) so its indices always stay
+  // aligned 1:1 with app.js's timeline ring buffer — the scrubber maps a
+  // pointer position straight to a tide[]/timeline index. `updateStats`
+  // (legend/totals/top list) is the part that pauses, since it reflects
+  // "what am I currently looking at" rather than "what happened."
 
   const tide = [];
+  let scrubIndex = null; // null = following live; else a paused playhead index
+  let scrubCb = null;
+  let dragging = false;
 
   function drawTide() {
     if (!el.tide) return;
@@ -189,20 +208,44 @@ export function createHud() {
       ctx.fillStyle = def.css + 'aa';
       ctx.fill();
     }
+
+    if (scrubIndex != null) {
+      const x = (scrubIndex / (TIDE_SAMPLES - 1)) * w;
+      ctx.strokeStyle = 'oklch(97% 0.01 90 / 0.95)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, h);
+      ctx.stroke();
+    } else {
+      // Live badge: a small dot at the leading edge when following live.
+      const x = ((tide.length - 1) / (TIDE_SAMPLES - 1)) * w;
+      ctx.fillStyle = 'oklch(80% 0.18 150 / 0.9)';
+      ctx.beginPath();
+      ctx.arc(x, 3, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
-  function update(snap) {
-    updateLegend(snap.classes);
-
-    tweens.in.target = snap.totals.inBps;
-    tweens.out.target = snap.totals.outBps;
-    el.conns.textContent = snap.totals.conns;
-
+  // Always called, live or paused — keeps the chart (and the index space
+  // the scrubber maps into) recording continuously in the background.
+  function pushTide(snap) {
     const sample = {};
     for (const [cls, c] of Object.entries(snap.classes)) sample[cls] = c.inBps + c.outBps;
     tide.push(sample);
     if (tide.length > TIDE_SAMPLES) tide.shift();
     drawTide();
+  }
+
+  // Legend / totals / top-list — the "what am I looking at" half. Called
+  // for live ticks (when not paused) and for a replayed snapshot while
+  // scrubbing, so the whole HUD (not just the reef) rewinds with you.
+  function updateStats(snap) {
+    updateLegend(snap.classes);
+
+    tweens.in.target = snap.totals.inBps;
+    tweens.out.target = snap.totals.outBps;
+    el.conns.textContent = snap.totals.conns;
 
     const procRows = snap.top.map((p) => {
       const li = node('li');
@@ -226,10 +269,59 @@ export function createHud() {
     }
   }
 
+  function indexFromEvent(e) {
+    const rect = el.tide.getBoundingClientRect();
+    const frac = rect.width ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : 0;
+    const i = Math.round(frac * (TIDE_SAMPLES - 1));
+    return Math.max(0, Math.min(tide.length - 1, i));
+  }
+
+  function handleScrubMove(e) {
+    if (tide.length < 2) return;
+    scrubIndex = indexFromEvent(e);
+    drawTide();
+    scrubCb?.(scrubIndex);
+  }
+
+  function handleScrubEnd(e) {
+    if (!dragging) return;
+    dragging = false;
+    el.tide.releasePointerCapture?.(e.pointerId);
+    // Releasing at the right edge resumes live playback.
+    if (scrubIndex != null && scrubIndex >= tide.length - 1) {
+      scrubIndex = null;
+      drawTide();
+      scrubCb?.(null);
+    }
+  }
+
+  if (el.tide) {
+    el.tide.addEventListener('pointerdown', (e) => {
+      if (tide.length < 2) return;
+      dragging = true;
+      el.tide.setPointerCapture?.(e.pointerId);
+      handleScrubMove(e);
+    });
+    el.tide.addEventListener('pointermove', (e) => { if (dragging) handleScrubMove(e); });
+    el.tide.addEventListener('pointerup', handleScrubEnd);
+    el.tide.addEventListener('pointercancel', handleScrubEnd);
+  }
+
   return {
-    update,
+    pushTide,
+    updateStats,
     setStatus,
-    setPerf(level) { perfLevel = level; },
+    setPerf(level) { perfLevel = level; renderStatus(); },
+    // Extends the status chip with '· paused' while the reef is frozen or
+    // the user is scrubbing the tide chart.
+    setPaused(isPaused) { paused = isPaused; renderStatus(); },
+    // Register a callback fired with a tide-chart index while dragging, or
+    // null when the drag releases at the live edge (resume). app.js applies
+    // timeline.at(i) to the reef + hud on every call and auto-pauses.
+    onScrub(fn) { scrubCb = fn; },
+    // Clear the playhead back to the live badge — used when resuming via
+    // spacebar (not a drag release) so the chart matches the paused flag.
+    resumeLive() { scrubIndex = null; drawTide(); },
     // Re-assert the user's solo/spotlight choices (cinema borrows the
     // spotlight for its species shots and must hand it back).
     refilter: applyFilter,
