@@ -341,6 +341,43 @@ body.cinema .cine-bar { transform: none; }
 }
 body.cinema #cine-caption.show { opacity: 1; }
 
+/* guided first dive (Task 11): a plain-language caption card, styled like
+   the rest of the HUD (it inherits .hud's glass card) rather than cinema's
+   full-bleed letterboxed documentary look — the tour hands the camera
+   around, it doesn't take the whole screen over. */
+#tour-caption {
+  left: 50%; bottom: 28px;
+  z-index: 6; /* above the HUD, which stays visible during the tour */
+  max-width: min(560px, 86vw);
+  padding: 12px 22px;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.6s ease, transform 0.6s ease;
+  transform: translate(-50%, 8px);
+}
+#tour-caption.show { opacity: 1; transform: translate(-50%, 0); }
+.tour-species { font-weight: 700; }
+
+/* Shot 3 fallback (no coral this session): point at the legend itself
+   instead of a 3D target — a gentle pulse on the card the caption is
+   already talking about. Never triggered under reduced motion (the tour
+   doesn't run at all in that case), so no separate reduced-motion override
+   is needed here. */
+#legend.tour-point { animation: tour-legend-pulse 1.6s ease-in-out infinite; }
+@keyframes tour-legend-pulse {
+  0%, 100% { box-shadow: 0 18px 40px oklch(8% 0.03 240 / 0.35); border-color: var(--hairline); }
+  50% {
+    box-shadow: 0 18px 40px oklch(8% 0.03 240 / 0.35), 0 0 0 2px oklch(83% 0.11 200 / 0.55);
+    border-color: oklch(83% 0.11 200 / 0.7);
+  }
+}
+
 kbd {
   font-family: var(--font-num);
   font-size: 10px;

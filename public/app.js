@@ -12,6 +12,7 @@ import { createHud } from './hud.js';
 import { createInteraction } from './interact.js';
 import { createAudio } from './audio.js';
 import { createCinema } from './cinema.js';
+import { createTour, hasToured, markToured } from './tour.js';
 import { createTimeline } from './timeline.js';
 
 const mount = document.getElementById('scene');
@@ -72,7 +73,25 @@ const cinema = createCinema({
   onStart: () => interact.clearSelection(),
   onStop: () => hud.refilter(),
 });
-document.getElementById('cinema-toggle').addEventListener('click', () => cinema.toggle());
+// Guided first dive (Task 11): a ~20 s one-time onboarding that names the
+// visitor's OWN live traffic, then hands the camera back. Reuses cinema's
+// camera-ownership convention (disable OrbitControls, drive camera/target
+// directly, isDriving() gates the shared render loop) without reusing its
+// continuous documentary-loop machinery — tour.js owns a tiny 3-shot glide.
+const tour = createTour({
+  camera, controls, reef,
+  // Cheap and harmless even though the tour never touches spotlight/solo
+  // filter state itself — kept for symmetry with cinema's onStop and as a
+  // defensive refresh once the camera is handed back.
+  onDone: () => hud.refilter(),
+});
+document.getElementById('cinema-toggle').addEventListener('click', () => {
+  // The guided first dive owns the camera the same way cinema does; let a
+  // press of the cinema button cancel the tour rather than racing cinema's
+  // own start() into fighting the tour for camera.position/controls.target.
+  if (tour.isDriving()) { tour.skip(); return; }
+  cinema.toggle();
+});
 
 // Top-talker ↔ tank linkage: hovering a row in the HUD ghosts the reef
 // down to that process's own creatures (across every species it's using —
@@ -151,10 +170,28 @@ addEventListener('keydown', (e) => {
 
 const events = new EventSource('/events');
 
+// Guided first dive fires once the SECOND sample lands — the first sample
+// alone can be a near-empty snapshot right after the server starts
+// capturing, so waiting one beat gives the tour real traffic to name.
+let sseSamples = 0;
+
 events.addEventListener('sample', (e) => {
   lastSnapshot = JSON.parse(e.data);
   timeline.push(lastSnapshot);
   hud.pushTide(lastSnapshot);
+
+  sseSamples += 1;
+  if (sseSamples === 2 && !hasToured() && cinema.state() === 'off') {
+    if (reduced.matches) {
+      // A forced camera tour is hostile under reduced motion — skip it
+      // outright rather than degrading its motion, and still mark it done
+      // so it never gets attempted again on this browser.
+      markToured();
+    } else {
+      interact.clearSelection(); // avoid interact's follow-camera lerp fighting the tour's own camera writes
+      tour.start();
+    }
+  }
 
   if (paused) return; // still recording (above); just not driving the scene
 
@@ -227,6 +264,7 @@ window.__reef = {
   creatures: () => reef.creatures.size,
   corals: () => reef.corals?.size ?? 0,
   cinema: () => cinema.state(),
+  tour: () => tour.isDriving(),
 };
 
 // ---- loop ----
@@ -258,17 +296,34 @@ function frame() {
   interact.update(dt);
   setCreatureTime(causticT);
 
-  cinema.update(dt);
-  if (!cinema.isDriving()) {
+  // Cinema's own idle timer (cinema.js) only advances inside its update()
+  // call, driven by real input events elsewhere — it has no awareness of
+  // the tour. Freezing that call while the tour drives is what stops
+  // cinema's 90 s idle screensaver from ever firing mid-tour (the tour
+  // itself generates no pointer/keyboard activity for cinema to see), and
+  // it's a strictly stronger guarantee than relying on tour duration
+  // (~20 s) staying under cinema's idle threshold. Belt-and-suspenders: if
+  // cinema somehow ends up driving anyway (e.g. its own 'c' keydown
+  // handler won a race before tour.js's capture-phase listener could stop
+  // it — see tour.js), stop it immediately rather than let two systems
+  // fight over the camera.
+  if (tour.isDriving()) {
+    if (cinema.isDriving()) cinema.stop();
+  } else {
+    cinema.update(dt);
+  }
+  if (!cinema.isDriving() && !tour.isDriving()) {
     // Gentle cinematic sway when the user isn't driving the camera.
     if (!reduced.matches && !interact.isFollowing() && performance.now() - lastInteraction > 4000) {
       camera.position.x += (Math.sin(t * 0.1) * 2.4 - camera.position.x) * dt * 0.3;
       camera.position.y += (1.5 + Math.sin(t * 0.07) * 1.1 - camera.position.y) * dt * 0.3;
     }
     // OrbitControls.update() clamps the camera to its orbit constraints,
-    // which would fight authored shots — skipped while cinema drives.
+    // which would fight authored shots — skipped while cinema or the tour
+    // drives.
     controls.update();
   }
+  tour.update(dt);
   pipeline.render(dt);
   if (rafLive) requestAnimationFrame(frame);
 }
