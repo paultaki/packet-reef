@@ -153,7 +153,7 @@ function frame() {
   causticT += dt * motion;
 
   ocean.update(dt, t, motion);
-  water.update(t, camera);
+  water.update(t, camera, motion);
   reef.update(dt, t);
   fx.update(dt, camera);
   interact.update(dt);
