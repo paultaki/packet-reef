@@ -67,7 +67,19 @@ export const PALETTES = {
   // the same "low sun, long shadows" look, just recolored.
   dawn: {
     fogColor: 0x0a2438, fogDensity: 0.018,
-    deep: 0x041d2c, shallow: 0xd98fae,
+    // Same fix as dusk's take 3/4 above, for the same mechanism: the
+    // backdrop sphere is unfogged and samples near h=1 (pure `shallow`)
+    // across most of the visible dome, so a bright shallow fills the upper
+    // frame as a flat "wall" with a hard seam against `deep`'s near-black.
+    // 0xd98fae was ~62% luma — even brighter than the orange dusk that
+    // problem was first found on. Take 1 dropped it to dusk's ~24%, which
+    // killed the wall but read as moody midnight rather than dawn (visual
+    // QA in-browser: the rendered sky band sampled near-black indigo, since
+    // ACES tone mapping darkens it further). Take 2 keeps the rose-plum
+    // channel order (R > B > G) and lands at ~34% — dark enough that the
+    // seam against `deep` still doesn't read as a sky/water line, bright
+    // enough to read as first light.
+    deep: 0x041d2c, shallow: 0x7a4a5e,
     sunColor: 0xffb8c8, sunIntensity: 0.7,
     hemiIntensity: 0.95, shaftOpacityMul: 0.6,
     sandTint: 0x5a4650,
