@@ -327,12 +327,50 @@ function eel(c) {
 
 function seahorse(c) {
   const g = new THREE.Group();
-  g.add(m('capsule', c, { p: [0, 0.1, 0], r: [0, 0, 0.25], s: [0.18, 0.28, 0.16] }));
-  g.add(m('sphere', c, { p: [0.12, 0.62, 0], s: [0.16, 0.18, 0.14] }));
-  g.add(m('cyl', c, { p: [0.34, 0.58, 0], r: [0, 0, RZ], s: [0.05, 0.3, 0.05] }));
-  g.add(m('torus', c, { p: [-0.02, -0.42, 0], r: [0, 0, -0.6], s: [0.16, 0.16, 0.16] }));
-  const fin = m('cone', 0xffe9a3, { p: [-0.22, 0.25, 0], r: [0, 0, -2.2], s: [0.14, 0.22, 0.05] });
+  // Sculpt round 2: a capsule-plus-stick read as a blob, not a seahorse.
+  // The signature is the S-curve — chest bulging forward, trunk curving
+  // back, head tilting forward again at top, tail spiraling forward
+  // underneath — so the trunk is 5 hand-placed spheres tracing that curve
+  // rather than one straight capsule. Only 3 hexes total: `c` (trunk/head/
+  // tail), one darker accent for the dorsal fin + belly keel, and the
+  // shared dark eye color from eyes().
+  const accent = 0xe6b32e;
+
+  // Trunk: tail-root -> belly bulge (+X, widest) -> neck curving back (-X).
+  g.add(m('sphere', c, { p: [-0.03, -0.24, 0], s: [0.1, 0.115, 0.09] }));
+  g.add(m('sphere', c, { p: [0.05, -0.06, 0], s: [0.125, 0.135, 0.105] }));
+  g.add(m('sphere', c, { p: [0.14, 0.12, 0], s: [0.145, 0.15, 0.115] })); // belly bulge
+  g.add(m('sphere', c, { p: [0.08, 0.29, 0], s: [0.12, 0.125, 0.1] }));
+  g.add(m('sphere', c, { p: [-0.01, 0.44, 0], s: [0.095, 0.1, 0.08] })); // neck
+  // Thin horizontal rings around the trunk sell the segmented/ridged look.
+  g.add(m('torus', c, { p: [0.02, -0.06, 0], r: [RZ, 0, 0], s: [0.135, 0.135, 0.05] }));
+  g.add(m('torus', c, { p: [0.11, 0.2, 0], r: [RZ, 0, 0], s: [0.15, 0.15, 0.05] }));
+
+  // Head: tilted forward, with a horizontal snout tapering to a wider tip.
+  g.add(m('sphere', c, { p: [0.13, 0.58, 0], r: [0, 0, -0.22], s: [0.145, 0.155, 0.125] }));
+  g.add(m('cyl', c, { p: [0.34, 0.565, 0], r: [0, 0, RZ], s: [0.042, 0.2, 0.042] }));
+  g.add(m('sphere', c, { p: [0.44, 0.555, 0], s: [0.05, 0.045, 0.05] })); // snout tip
+  eyes(g, 0.2, 0.615, 0.1, 0.04);
+  // Coronet: tiny crown of spikes on top of the head.
+  g.add(m('cone', c, { p: [0.11, 0.71, 0], s: [0.032, 0.055, 0.032] }));
+  g.add(m('cone', c, { p: [0.06, 0.695, 0.055], r: [0.18, 0, 0], s: [0.028, 0.045, 0.028] }));
+  g.add(m('cone', c, { p: [0.06, 0.695, -0.055], r: [-0.18, 0, 0], s: [0.028, 0.045, 0.028] }));
+
+  // Dorsal fin: fan on the -X (back) side of mid-trunk, angled up and back
+  // so a rotation.y flutter reads as a fin flutter, not a head-on flap.
+  const fin = m('cone', accent, { p: [-0.09, 0.24, 0], r: [0, 0, -0.5], s: [0.15, 0.24, 0.045] });
   g.add(fin);
+  // Belly keel: darker plate on the belly's forward face for the two-tone read.
+  g.add(m('sphere', accent, { p: [0.23, 0.1, 0], s: [0.08, 0.11, 0.065] }));
+
+  // Tail: tapering segments curling down, forward, then back up into a
+  // tight spiral tucked underneath the belly.
+  g.add(m('sphere', c, { p: [-0.05, -0.36, 0], s: [0.085, 0.085, 0.085] }));
+  g.add(m('sphere', c, { p: [0.0, -0.5, 0], s: [0.075, 0.075, 0.075] }));
+  g.add(m('sphere', c, { p: [0.1, -0.6, 0], s: [0.062, 0.062, 0.062] }));
+  g.add(m('sphere', c, { p: [0.19, -0.52, 0], s: [0.05, 0.05, 0.05] }));
+  g.add(m('sphere', c, { p: [0.17, -0.4, 0], s: [0.036, 0.036, 0.036] })); // spiral tip
+
   g.userData.anim = { style: 'bob', fin };
   return g;
 }
