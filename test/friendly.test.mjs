@@ -42,10 +42,14 @@ test('leaves a recognizable app name alone when there is no helper noise', () =>
 });
 
 test('does not guess on a short prefix shared by multiple rule targets', () => {
-  // "Microsoft" (9 chars) is a prefix of "Microsoft Outlook", "Microsoft
-  // Word", etc. but is below the 10-char confidence floor — must stay
-  // passthrough rather than picking one arbitrarily.
+  // "Microsoft" (9 chars), "Microsoft " (10 chars), and "Microsoft Out"
+  // (13 chars) are all below the 15-char confidence floor — must stay
+  // passthrough rather than picking one arbitrarily. "Microsoft Outlo"
+  // (15 chars) meets the floor and resolves to 'Outlook'.
   assert.equal(friendlyName('Microsoft'), 'Microsoft');
+  assert.equal(friendlyName('Microsoft '), 'Microsoft ');
+  assert.equal(friendlyName('Microsoft Out'), 'Microsoft Out');
+  assert.equal(friendlyName('Microsoft Outlo'), 'Outlook');
 });
 
 test('maps recognizable desktop apps to their plain names', () => {
