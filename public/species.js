@@ -30,6 +30,9 @@ function geo(kind) {
 const MATS = new Map();
 const SPECIES_MATS = new Map(); // cls -> [{ material, base }]
 let currentCls = 'shared';
+// Remembered so mat() can apply the currently active night glow to a
+// material at registration time — see setNightGlow and the mat() call site.
+let lastNightGlow = 0;
 
 // Shared clock for the creature caustic term below. Every species material
 // reads this exact object as its `uCausticTime` uniform, so one write here
@@ -153,6 +156,11 @@ function mat(color, opts = {}) {
         emissiveIntensity: material.emissiveIntensity,
       },
     });
+    // Fix round 1: a material registered mid-night (e.g. a species first
+    // spawning after nightfall) previously stayed at its un-glowed base
+    // intensity until the next 30s setNightGlow tick — apply the currently
+    // active glow immediately so it's never a beat behind.
+    if (lastNightGlow) material.emissiveIntensity *= 1 + lastNightGlow * 1.2;
   }
   return MATS.get(key);
 }
@@ -185,6 +193,7 @@ export function setSpotlight(active) {
 // opacity/transparent/depthWrite ghosting (an orthogonal set of properties
 // on the same materials) untouched.
 export function setNightGlow(k) {
+  lastNightGlow = k;
   for (const entries of SPECIES_MATS.values()) {
     for (const { material, base } of entries) {
       material.emissiveIntensity = base.emissiveIntensity * (1 + k * 1.2);

@@ -92,14 +92,21 @@ daynight.update(Date.now());
 setInterval(() => daynight.update(Date.now()), 30_000);
 
 const daynightBtn = document.getElementById('daynight-toggle');
-daynightBtn.dataset.override = daynight.mode() ?? '';
+// Fix round 1: the aria-label was only ever updated inside the click
+// handler, so a restored-from-localStorage override left the button
+// announcing the stale default "auto" until the first click. Shared by
+// both the initial restore and every click so they can't drift apart.
+function setDayNightBtnState(mode) {
+  daynightBtn.dataset.override = mode ?? '';
+  daynightBtn.setAttribute('aria-label', `Day and night cycle: ${mode ?? 'auto'}`);
+}
+setDayNightBtnState(daynight.mode());
 daynightBtn.addEventListener('click', () => {
   const next = DAYNIGHT_CYCLE[(DAYNIGHT_CYCLE.indexOf(daynight.mode()) + 1) % DAYNIGHT_CYCLE.length];
   daynight.setOverride(next);
   daynight.update(Date.now());
   saveDayNightOverride(next);
-  daynightBtn.dataset.override = next ?? '';
-  daynightBtn.setAttribute('aria-label', `Day and night cycle: ${next ?? 'auto'}`);
+  setDayNightBtnState(next);
 });
 
 // Cinema mode (C / 🎬 / 90 s idle): the screensaver tour owns the camera.

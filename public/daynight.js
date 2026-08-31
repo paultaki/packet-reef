@@ -6,15 +6,17 @@
 // button, plus dawn/dusk for the sanctioned window.__reef debug surface)
 // snaps straight to that look instead — it's a demo/QA convenience, not
 // meant to animate.
-
-import * as THREE from 'three';
+//
+// No THREE import — mirrors timeline.js's precedent (no DOM/THREE globals)
+// so the palette math is directly importable by node:test, not just
+// exercised through the browser.
 
 const CROSSFADE_HOURS = 20 / 60;
 
 // day = the look this scene shipped with, captured verbatim from ocean.js/
 // water.js so the cycle is a strict superset of the old fixed scene, not a
 // reinterpretation of it.
-const PALETTES = {
+export const PALETTES = {
   day: {
     fogColor: 0x07344c, fogDensity: 0.018,
     deep: 0x041d2c, shallow: 0x177390,
@@ -26,7 +28,26 @@ const PALETTES = {
   },
   dusk: {
     fogColor: 0x0a2438, fogDensity: 0.018,
-    deep: 0x041d2c, shallow: 0xb0682f,
+    // Fix round 1 (visual QA), three takes: 0xb0682f read as a literal
+    // orange sky — "sunset on Mars." The actual mechanism: the backdrop
+    // sphere is unfogged (its material sets fog:false) and, given this
+    // scene's camera framing, samples close to h=1 (pure `shallow`) across
+    // most of the visible dome — so whatever `shallow` is, it fills the
+    // upper frame near-uniformly, with a hard seam where scene.fog takes
+    // over lower down. Two hue-only desaturation passes (0x8a5a3a, then
+    // 0x7a5a52 — raising blue's share of red from 23% to 67%) both still
+    // read as a flat, bright, opaque "wall" — the problem was luminance
+    // contrast against `deep`'s near-black (0x041d2c, ~6% luma), not hue.
+    // Take 3 drops shallow's luma into the ~25% range (close enough to
+    // `deep` that the seam stops reading as a hard sky/water line) and
+    // flips the channel order to R > B > G (dusty plum-brown rather than
+    // R > G > B "sunset orange") — re-reviewed as a genuine fix (moody
+    // twilight blend, no more wall), with a note that it undershoots on
+    // warmth. Take 4 nudges red up slightly (+8) at the same luma and
+    // channel ordering to restore a little glow without reopening the
+    // brightness/contrast problem take 3 fixed. `deep` itself stays
+    // untouched — oceanic, as required.
+    deep: 0x041d2c, shallow: 0x523a3e,
     sunColor: 0xffd9b0, sunIntensity: 0.7,
     hemiIntensity: 0.95, shaftOpacityMul: 0.6,
     sandTint: 0x5c4a3a,
@@ -71,7 +92,15 @@ function basePeriod(hour) {
   return 'night';
 }
 
-const lerpColor = (a, b, t) => new THREE.Color(a).lerp(new THREE.Color(b), t).getHex();
+// Plain per-channel hex RGB lerp — callers (ocean.js/water.js) already take
+// hex ints via THREE.Color#set, so there's no THREE.Color needed on this
+// side of the boundary either.
+function lerpColor(a, b, t) {
+  const r = Math.round(((a >> 16) & 0xff) + (((b >> 16) & 0xff) - ((a >> 16) & 0xff)) * t);
+  const g = Math.round(((a >> 8) & 0xff) + (((b >> 8) & 0xff) - ((a >> 8) & 0xff)) * t);
+  const bl = Math.round((a & 0xff) + ((b & 0xff) - (a & 0xff)) * t);
+  return (r << 16) | (g << 8) | bl;
+}
 const lerpNum = (a, b, t) => a + (b - a) * t;
 
 function lerpPalette(a, b, t) {
@@ -85,7 +114,8 @@ function lerpPalette(a, b, t) {
 }
 
 // Clock-driven palette for an arbitrary local hour (fractional, 0-24) —
-// exported standalone so it's testable without a THREE scene.
+// exported standalone (and THREE-free per the file header) so it's directly
+// testable by node:test.
 export function paletteForHour(hour) {
   for (const b of BOUNDARIES) {
     const sinceBoundary = ((hour - b.hour) % 24 + 24) % 24;
