@@ -33,25 +33,30 @@ test('resolves truncated nettop names against the full canonical name', () => {
   // nettop truncates process names to ~15-20 chars — these are what it
   // actually emits for the untruncated names above.
   assert.equal(friendlyName('com.apple.WebKi'), 'Safari');
+  assert.equal(friendlyName('Google Chrome H'), 'Google Chrome');
   assert.equal(friendlyName('Superhuman Help'), 'Superhuman');
 });
 
 test('does not guess on a bare " H" tail with no independent confirmation', () => {
   // A 2-char surviving fragment (" H") is too weak a signal on its own —
-  // "AB H" and "Search H" could just as easily be real, unrelated names.
-  // "Google Chrome H" is the same shape: nothing confirms "Google Chrome"
-  // as a base, so it now passes through instead of guessing.
+  // "AB H" and "Search H" could just as easily be real, unrelated names
+  // (neither "AB" nor "Search" resolves through a rule or is a known
+  // friendly name), so both stay passthrough.
   assert.equal(friendlyName('AB H'), 'AB H');
   assert.equal(friendlyName('Search H'), 'Search H');
-  assert.equal(friendlyName('Google Chrome H'), 'Google Chrome H');
 });
 
-test('accepts a short fragment strip when the rule table confirms the base', () => {
+test('accepts a short fragment strip when the base is independently confirmed', () => {
   // "Grok Bot H" strips to "Grok Bot" via the same weak 2-char fragment as
   // "AB H" -> "AB", but "Grok Bot" independently resolves through the rule
   // table (the Grok regex), so the strip is trusted here where it wasn't
   // for "AB H".
   assert.equal(friendlyName('Grok Bot H'), 'Grok');
+  // "Google Chrome H" strips to "Google Chrome" via the same weak fragment,
+  // but "Google Chrome" doesn't resolve through any rule (it's already the
+  // rule's *output*, not something a rule maps to a further name) — it's
+  // confirmed instead by being exactly one of the known friendly names.
+  assert.equal(friendlyName('Google Chrome H'), 'Google Chrome');
 });
 
 test('re-enters the rule table once after a full suffix strip', () => {
