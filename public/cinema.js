@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { SPECIES, setSpotlight } from './species.js';
-import { formatRate } from './hud.js';
+import { formatRate } from './format.js';
 
 const IDLE_START_MS = 90_000;
 const START_GRACE_MS = 700; // the click that starts the tour must not stop it

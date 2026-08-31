@@ -2,7 +2,7 @@
 // the point, same idea as the 'h' hide-HUD key in interact.js) and
 // composites a caption strip underneath it, then triggers a PNG download.
 
-import { formatRate } from './hud.js';
+import { formatRate } from './format.js';
 
 const STRIP_CSS_HEIGHT = 56;
 const STRIP_BG = 'rgba(4, 24, 38, 0.82)';
