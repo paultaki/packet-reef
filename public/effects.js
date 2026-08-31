@@ -44,7 +44,6 @@ export function createPipeline(renderer, scene, camera, onDegrade) {
   }
 
   return {
-    bloom,
     onLevel(fn) {
       levelListeners.push(fn);
     },

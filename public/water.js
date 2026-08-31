@@ -147,10 +147,10 @@ export function buildWaterSurface(scene) {
   const motes = buildMotes();
   scene.add(motes.points);
   let lastT = 0;
+  let waveTime = 0;
 
   return {
     update(t, camera, motion = 1) {
-      material.uniforms.uTime.value = t;
       material.uniforms.uCam.value.copy(camera.position);
 
       // t is the app's accumulated clock, not a per-frame delta — derive
@@ -158,6 +158,12 @@ export function buildWaterSurface(scene) {
       // ocean.js's dt-driven bubbles/snow are.
       const dt = Math.min(Math.max(t - lastT, 0), 0.1);
       lastT = t;
+      // The surface shader's own clock accumulates dt * motion (exactly how
+      // ocean.js drives its floor caustics) rather than reading raw t, so
+      // reduced motion actually slows the waves down instead of leaving the
+      // one part of the scene running at full speed.
+      waveTime += dt * motion;
+      material.uniforms.uTime.value = waveTime;
 
       // Keep the cloud centered on the camera every frame; the buffer
       // positions below are offsets within the shell, not world coords.

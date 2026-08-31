@@ -68,9 +68,21 @@ export function createAudio() {
     src.start();
   }
 
+  // localStorage throws outright (not just returns null) in cookie-blocked
+  // contexts — same guard tour.js uses. An unguarded read on the init path
+  // below used to take the whole module down with it, white-screening the
+  // app; sound preference is the least important thing here, so both
+  // accesses fail soft.
+  function readPref() {
+    try { return localStorage.getItem(STORE_KEY); } catch { return null; }
+  }
+  function writePref(value) {
+    try { localStorage.setItem(STORE_KEY, value); } catch { /* private window — best effort only */ }
+  }
+
   async function setOn(next) {
     on = next;
-    localStorage.setItem(STORE_KEY, next ? '1' : '0');
+    writePref(next ? '1' : '0');
     if (next) {
       await ensureCtx();
       await ctx.resume();
@@ -82,7 +94,7 @@ export function createAudio() {
 
   // Restore a previously-enabled preference on the first user gesture
   // (browsers refuse audio before one).
-  if (localStorage.getItem(STORE_KEY) === '1') {
+  if (readPref() === '1') {
     const arm = () => { setOn(true); removeEventListener('pointerdown', arm); };
     addEventListener('pointerdown', arm);
   }

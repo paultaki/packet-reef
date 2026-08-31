@@ -382,7 +382,7 @@ export function buildOcean(scene) {
   // field is optional so a caller can patch just what a given look changes.
   function setPalette({
     fogColor, fogDensity, deep, shallow, sunColor, sunIntensity,
-    hemiIntensity, ambientIntensity, shaftOpacityMul, sandTint,
+    hemiIntensity, shaftOpacityMul, sandTint,
   } = {}) {
     if (fogColor !== undefined) scene.fog.color.set(fogColor);
     if (fogDensity !== undefined) scene.fog.density = fogDensity;
@@ -391,7 +391,6 @@ export function buildOcean(scene) {
     if (sunColor !== undefined) sun.color.set(sunColor);
     if (sunIntensity !== undefined) sun.intensity = sunIntensity;
     if (hemiIntensity !== undefined) hemi.intensity = hemiIntensity;
-    if (ambientIntensity !== undefined) ambient.intensity = ambientIntensity;
     if (sandTint !== undefined) floorMat.uniforms.uSand.value.set(sandTint);
     if (shaftOpacityMul !== undefined) {
       paletteShaftMul = shaftOpacityMul;

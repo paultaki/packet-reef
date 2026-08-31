@@ -4,7 +4,7 @@
 
 /**
  * @param {{ capacity: number }} opts
- * @returns {{ push(snap: unknown): void, at(i: number): unknown, length: number, live: boolean }}
+ * @returns {{ push(snap: unknown): void, at(i: number): unknown, length: number }}
  */
 export function createTimeline({ capacity }) {
   const buf = new Array(capacity);
@@ -29,11 +29,5 @@ export function createTimeline({ capacity }) {
     push,
     at,
     get length() { return count; },
-    // Trivial by design: the playhead (whether the caller is viewing the
-    // newest snapshot or scrubbed to an older one) is app.js's state, not
-    // the buffer's — this always reports true since the buffer itself has
-    // no notion of a "current" position, only storage. Documented per the
-    // task-9 brief rather than tested, since the brief's tests don't cover it.
-    get live() { return true; },
   };
 }

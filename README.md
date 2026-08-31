@@ -75,7 +75,7 @@ second from the same data. Drag to orbit; the camera sways gently when idle.
 | `H` | Photo mode (hides the HUD) |
 | `P` or 📷 | **Photo card** — captures the clean WebGL frame (no HUD) as a captioned PNG download, any time, even mid-tour or while paused |
 | `Space` | **Pause** the reef — traffic keeps recording in the background, nothing is lost |
-| Drag the tide chart | **Rewind** — scrub the last 2 minutes; the whole HUD and scene rewind with you. Release at the live edge to resume |
+| Drag the tide chart | **Rewind** — scrub the last 2 minutes; the whole HUD and scene rewind with you. Release at the live edge to resume. (The chart, and so rewind, is hidden on phone-width screens — 640px and below — where the controls collapse to compact sheets) |
 | 🌓 in the status chip | Cycle the day/night look: auto (follows your clock) → day → night → back to auto |
 | `C` or 🎬 | **Cinema tour** — letterboxed auto-touring camera with documentary title cards (wide drifts, whale-shark close-ups, species spotlights, coral-garden dollies). Also starts on its own after 90 s idle, screensaver-style; any input hands the camera back |
 | 🔇 in the status chip | Underwater ambience + whale call on heavy transfers, panned to where the creature actually is (ElevenLabs-generated, ships in `public/audio/`) |
@@ -140,7 +140,11 @@ Notable honesty details:
 ## Develop
 
 ```bash
-npm test           # node:test units for parser / classifier / aggregator
+npm test           # node:test units: parser, classifier, aggregator, ping
+                   # watcher, plus the browser modules kept free of THREE and
+                   # the DOM on purpose — timeline (rewind ring buffer),
+                   # daynight (palette/crossfade math), format (rate display)
+                   # — and the friendly process-name map
 PORT=8000 npm start
 ```
 
