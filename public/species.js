@@ -33,6 +33,10 @@ let currentCls = 'shared';
 // Remembered so mat() can apply the currently active night glow to a
 // material at registration time — see setNightGlow and the mat() call site.
 let lastNightGlow = 0;
+// Same idea for the spotlight/solo ghost state. Declared up here rather
+// than beside setSpotlight so mat() can read it without any dependence on
+// module-evaluation order — see the mat() call site and isGhosted below.
+let activeSpotlight = null;
 
 // Shared clock for the creature caustic term below. Every species material
 // reads this exact object as its `uCausticTime` uniform, so one write here
@@ -161,14 +165,25 @@ function mat(color, opts = {}) {
     // intensity until the next 30s setNightGlow tick — apply the currently
     // active glow immediately so it's never a beat behind.
     if (lastNightGlow) material.emissiveIntensity *= 1 + lastNightGlow * 1.2;
+    // Exactly parallel to the night-glow line above, and for the same
+    // reason: a class first seen DURING an active solo/hover (a species
+    // that only starts up while the reef is already filtered) registered
+    // its materials at full vividness, so the one class that should have
+    // been ghosted rendered bright — with its accessories invisible, since
+    // fish.js hides those off isGhosted, which was already correct.
+    if (activeSpotlight && !activeSpotlight.has(currentCls)) {
+      material.transparent = true;
+      material.opacity = 0.08;
+      material.depthWrite = false;
+    }
   }
   return MATS.get(key);
 }
 
-// Tracked so fish.js can ask "is my species ghosted right now?" for the
+// activeSpotlight (declared at the top of this file, so mat() can read it)
+// is also what lets fish.js ask "is my species ghosted right now?" for the
 // accessory meshes, which deliberately don't register in SPECIES_MATS (see
 // accessories.js) and so need their own visibility toggle — see isGhosted.
-let activeSpotlight = null;
 
 /**
  * Spotlight: pass a Set of class ids to keep vivid (everything else fades

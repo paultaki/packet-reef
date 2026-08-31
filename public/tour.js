@@ -299,8 +299,20 @@ export function createTour({ camera, controls, reef, onDone }) {
   // in finish() — both the natural-completion and skip paths end in
   // finish(), so neither leaves these on window for the rest of the page's
   // life.
+  // Photo capture is the one interaction deliberately allowed to run
+  // mid-tour — app.js and the README both promise it, and a guided dive is
+  // one of the better moments to grab. Swallowing the 📷 click and the P
+  // key here made that promise false, so let those two through untouched:
+  // no skip, no stopPropagation, so the event reaches app.js's own handlers
+  // and the tour keeps driving. Everything else still skips.
+  function isPhotoInput(e) {
+    if (e.type === 'keydown') return e.key === 'p' || e.key === 'P';
+    return !!e.target?.closest?.('#photo-toggle');
+  }
+
   function onSkipInput(e) {
     if (state === 'off') return;
+    if (isPhotoInput(e)) return;
     skip();
     e.stopPropagation();
   }

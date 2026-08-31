@@ -3,15 +3,11 @@
 // names!) are set via textContent — never markup.
 
 import { SPECIES, setSpotlight } from './species.js';
-
-// Network convention: display bits per second (server reports bytes/s).
-export function formatRate(bytesPerSec) {
-  const bits = bytesPerSec * 8;
-  if (bits < 1000) return `${Math.round(bits)} b/s`;
-  if (bits < 1_000_000) return `${(bits / 1000).toFixed(bits < 10_000 ? 1 : 0)} kb/s`;
-  if (bits < 1_000_000_000) return `${(bits / 1_000_000).toFixed(1)} Mb/s`;
-  return `${(bits / 1_000_000_000).toFixed(2)} Gb/s`;
-}
+// formatRate used to live here, which meant the one piece of pure display
+// logic in the HUD could only be tested through a browser — hud.js pulls in
+// species.js and THREE. It's now its own THREE-free module (format.js),
+// covered by test/format.test.mjs like timeline.js and daynight.js are.
+import { formatRate } from './format.js';
 
 function node(tag, className, text) {
   const n = document.createElement(tag);
@@ -135,14 +131,19 @@ export function createHud() {
       .sort((a, b) => (b[1].inBps + b[1].outBps) - (a[1].inBps + a[1].outBps) || b[1].flows - a[1].flows);
 
     const present = new Set(entries.map(([cls]) => cls));
+    let soloChanged = false;
     for (const [cls, r] of rows) {
       if (!present.has(cls)) {
         r.li.classList.add('leaving');
-        solo.delete(cls);
+        if (solo.delete(cls)) soloChanged = true;
         setTimeout(() => { r.li.remove(); }, 260);
         rows.delete(cls);
       }
     }
+    // Dropping the last soloed class without re-applying left the spotlight
+    // set to a class that no longer exists — the whole reef ghosted at 8%
+    // with nothing vivid, until an unrelated hover happened to reset it.
+    if (soloChanged) applyFilter();
 
     entries.forEach(([cls, c], i) => {
       if (!SPECIES[cls]) return;
@@ -178,12 +179,23 @@ export function createHud() {
   let scrubCb = null;
   let dragging = false;
 
+  // Index-space width of the chart. Once the buffer is full this is the
+  // fixed 120-sample window; before that it's however many samples exist,
+  // so the first two minutes fill the whole canvas instead of squeezing
+  // into a sliver on the left while most of the width mapped to the newest
+  // sample. Drawing and hit-testing MUST use the same number or the
+  // playhead lands somewhere other than where the pointer is.
+  function tideSpan() {
+    return Math.max(1, Math.min(tide.length, TIDE_SAMPLES) - 1);
+  }
+
   function drawTide() {
     if (!el.tide) return;
     const ctx = el.tide.getContext('2d');
     const { width: w, height: h } = el.tide;
     ctx.clearRect(0, 0, w, h);
     if (tide.length < 2) return;
+    const span = tideSpan();
 
     const totals = tide.map((s) => Object.values(s).reduce((a, b) => a + b, 0));
     const peak = Math.max(...totals, 1);
@@ -195,13 +207,13 @@ export function createHud() {
       if (!def) continue;
       ctx.beginPath();
       for (let i = 0; i < tide.length; i++) {
-        const x = (i / (TIDE_SAMPLES - 1)) * w;
+        const x = (i / span) * w;
         const y = h - (acc[i] / peak) * (h - 3);
         i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
       }
       for (let i = tide.length - 1; i >= 0; i--) {
         acc[i] += tide[i][cls] ?? 0;
-        const x = (i / (TIDE_SAMPLES - 1)) * w;
+        const x = (i / span) * w;
         ctx.lineTo(x, h - (acc[i] / peak) * (h - 3));
       }
       ctx.closePath();
@@ -210,7 +222,7 @@ export function createHud() {
     }
 
     if (scrubIndex != null) {
-      const x = (scrubIndex / (TIDE_SAMPLES - 1)) * w;
+      const x = (scrubIndex / span) * w;
       ctx.strokeStyle = 'oklch(97% 0.01 90 / 0.95)';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -219,7 +231,7 @@ export function createHud() {
       ctx.stroke();
     } else {
       // Live badge: a small dot at the leading edge when following live.
-      const x = ((tide.length - 1) / (TIDE_SAMPLES - 1)) * w;
+      const x = ((tide.length - 1) / span) * w;
       ctx.fillStyle = 'oklch(80% 0.18 150 / 0.9)';
       ctx.beginPath();
       ctx.arc(x, 3, 2, 0, Math.PI * 2);
@@ -233,7 +245,16 @@ export function createHud() {
     const sample = {};
     for (const [cls, c] of Object.entries(snap.classes)) sample[cls] = c.inBps + c.outBps;
     tide.push(sample);
-    if (tide.length > TIDE_SAMPLES) tide.shift();
+    let slid = false;
+    if (tide.length > TIDE_SAMPLES) { tide.shift(); slid = true; }
+    // Once the ring is full, every new sample slides the whole history one
+    // slot left — so a parked playhead at index 50 would silently come to
+    // mean a *different* moment each second, while the tide pixels moved
+    // under a line that never did. Follow the data instead: decrement the
+    // index so it keeps pointing at the moment the visitor actually paused
+    // on, and the line visually travels left with it. Clamped at 0, where
+    // the moment has aged out of the buffer entirely.
+    if (slid && scrubIndex != null) scrubIndex = Math.max(0, scrubIndex - 1);
     drawTide();
   }
 
@@ -272,7 +293,7 @@ export function createHud() {
   function indexFromEvent(e) {
     const rect = el.tide.getBoundingClientRect();
     const frac = rect.width ? Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) : 0;
-    const i = Math.round(frac * (TIDE_SAMPLES - 1));
+    const i = Math.round(frac * tideSpan());
     return Math.max(0, Math.min(tide.length - 1, i));
   }
 
