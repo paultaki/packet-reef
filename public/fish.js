@@ -3,7 +3,8 @@
 // lockstep with the server's snapshot every second.
 
 import * as THREE from 'three';
-import { SPECIES, buildCreature } from './species.js';
+import { SPECIES, buildCreature, isGhosted } from './species.js';
+import { accessoryFor, headExtent } from './accessories.js';
 
 const BOUNDS_X = 36;
 const Z_RANGE = [-15, 7];
@@ -11,29 +12,79 @@ const CAP = 150;
 const SCHOOLING = { https: 0.55, dns: 0.5, tcpOther: 0.45, http: 0.3 };
 const ANCHORED = new Set(['local']);
 
-const lerpAngle = (a, b, k) => {
+// Shortest signed angular distance from a to b, in (-PI, PI] — shared by
+// the heading lerp below and the banking yaw-rate calc in update().
+const angleDelta = (a, b) => {
   let d = (b - a) % (Math.PI * 2);
   if (d > Math.PI) d -= Math.PI * 2;
   if (d < -Math.PI) d += Math.PI * 2;
-  return a + d * k;
+  return d;
 };
+const lerpAngle = (a, b, k) => a + angleDelta(a, b) * k;
 const rand = (lo, hi) => lo + Math.random() * (hi - lo);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-function makeTagSprite(text) {
+const GLYPH_INTERVAL = 2.5; // seconds between accessory particle emits
+const _glyphWorld = new THREE.Vector3(); // scratch, reused across creatures
+
+// Whale name tag: only bigflow creatures ever call this (see setTag call
+// sites below), so it's free to take a richer signature than the plain
+// single-string tag a smaller fish would need. Larger type + a rounded-pill
+// backdrop keep it readable at cinematic distance; the service segment
+// renders in the species color so "what app, what service" reads at a
+// glance instead of as one flat string.
+function makeTagSprite(proc, service, serviceColor) {
   const canvas = document.createElement('canvas');
-  canvas.width = 512; canvas.height = 96;
+  canvas.width = 640; canvas.height = 128;
   const ctx = canvas.getContext('2d');
-  ctx.font = '600 32px "Space Grotesk", system-ui, sans-serif';
-  ctx.textAlign = 'center';
+  const w = canvas.width, h = canvas.height;
+  ctx.font = '600 40px "Space Grotesk", system-ui, sans-serif';
+  ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
+
+  const procText = proc.slice(0, 18);
+  const sepText = service ? '  ·  ' : '';
+  const serviceText = service ? service.slice(0, 20) : '';
+  const procW = ctx.measureText(procText).width;
+  const sepW = sepText ? ctx.measureText(sepText).width : 0;
+  const serviceW = serviceText ? ctx.measureText(serviceText).width : 0;
+  const totalTextW = procW + sepW + serviceW;
+
+  // Rounded-pill backdrop, sized to the text with breathing room.
+  const padX = 30, padY = 14;
+  const pillW = Math.min(w - 8, totalTextW + padX * 2);
+  const pillH = h - padY * 2;
+  const pillX = (w - pillW) / 2;
+  const pillY = (h - pillH) / 2;
+  const r = pillH / 2;
+  ctx.fillStyle = 'rgba(4, 24, 38, 0.55)';
+  ctx.beginPath();
+  ctx.moveTo(pillX + r, pillY);
+  ctx.arcTo(pillX + pillW, pillY, pillX + pillW, pillY + pillH, r);
+  ctx.arcTo(pillX + pillW, pillY + pillH, pillX, pillY + pillH, r);
+  ctx.arcTo(pillX, pillY + pillH, pillX, pillY, r);
+  ctx.arcTo(pillX, pillY, pillX + pillW, pillY, r);
+  ctx.closePath();
+  ctx.fill();
+
+  let x = (w - totalTextW) / 2;
+  const y = h / 2;
   ctx.shadowColor = 'rgba(2, 20, 32, 0.9)';
-  ctx.shadowBlur = 12;
-  ctx.fillStyle = 'rgba(232, 246, 255, 0.95)';
-  ctx.fillText(text.slice(0, 26), 256, 48);
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = 'rgba(232, 246, 255, 0.97)';
+  ctx.fillText(procText, x, y);
+  x += procW;
+  if (serviceText) {
+    ctx.fillStyle = 'rgba(214, 228, 236, 0.85)';
+    ctx.fillText(sepText, x, y);
+    x += sepW;
+    ctx.fillStyle = serviceColor ?? 'rgba(232, 246, 255, 0.97)';
+    ctx.fillText(serviceText, x, y);
+  }
+
   const tex = new THREE.CanvasTexture(canvas);
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
-  sprite.scale.set(7, 1.3, 1);
+  sprite.scale.set(8.5, 1.7, 1);
   return sprite;
 }
 
@@ -57,6 +108,19 @@ class Creature {
     this.dying = false;
     this.dead = false;
     this.targetScale = this.def.scale;
+    this.accessory = null; // { meshes, headX, glyph, glyphColor, glyphAcc } once identified
+    // Hover/selection legibility (interact.js owns these booleans; this
+    // Creature owns the lerp/ripple mechanics, same split as the icmp puff).
+    this.hovered = false;
+    this.hoverK = 0;
+    this._wasHovered = false;
+    this.selected = false;
+    this.selK = 0;
+    this.selRippleT = 0;
+    // Star-of-the-show entrance: for the first ~1.2s after a bigflow
+    // promotion, the scale-in lerp runs hot so the whale snaps into
+    // presence instead of just eventually growing like everything else.
+    this.heroEntranceT = flow.cls === 'bigflow' ? 0 : null;
 
     this.group.userData.creature = this; // raycast → creature lookup
     this.updateFromFlow(flow);
@@ -76,41 +140,93 @@ class Creature {
     this.group.scale.setScalar(0.01);
 
     if (flow.cls === 'bigflow' && flow.proc) {
-      this.setTag(flow.service ? `${flow.proc} · ${flow.service}` : flow.proc);
+      this.setTag(flow.proc, flow.service);
     }
     scene.add(this.group);
 
-    // Arrival: a soft ripple in the water where the new flow appeared.
-    const def = SPECIES[flow.cls] ?? SPECIES.tcpOther;
-    fx?.ripple(this.group.position, def.hex);
-    fx?.emitBubbles(this.group.position, 3, { spread: 0.5 });
+    if (flow.cls === 'bigflow') {
+      // Entrance moment: the promotion to whale shark is an event, not a
+      // stat change — a big bubble bloom and a triple ripple pulse so it
+      // reads as an arrival even out of the corner of your eye. fx.ripple
+      // is instant, so the "triple" is staggered via setTimeout reading
+      // the group's live position each time (which also means each pulse
+      // lands wherever the whale actually is a beat later, not a fixed
+      // offset — free realism from a moving target).
+      const pos = this.group.position;
+      const hex = this.def.hex;
+      fx?.emitBubbles(pos, 20, { spread: 2.2, rise: 2.0, sizeMul: 1.8 });
+      fx?.ripple(pos, hex);
+      setTimeout(() => fx?.ripple(pos, hex), 150);
+      setTimeout(() => fx?.ripple(pos, hex), 300);
+    } else {
+      // Arrival: a soft ripple in the water where the new flow appeared.
+      fx?.ripple(this.group.position, this.def.hex);
+      fx?.emitBubbles(this.group.position, 3, { spread: 0.5 });
+    }
   }
 
   // Whale name tags refresh when reverse-DNS identifies the service a
   // moment after promotion ("Google Chrome" → "Google Chrome · YouTube").
-  setTag(text) {
-    if (text === this.tagText) return;
-    this.tagText = text;
+  setTag(proc, service) {
+    const key = service ? `${proc}·${service}` : proc;
+    if (key === this.tagText) return;
+    this.tagText = key;
     if (this.tag) {
       this.group.remove(this.tag);
       this.tag.material.map?.dispose();
       this.tag.material.dispose();
     }
-    this.tag = makeTagSprite(text);
+    this.tag = makeTagSprite(proc, service, this.def.css);
     this.tag.position.y = 2.6;
     this.group.add(this.tag);
   }
 
   updateFromFlow(flow) {
+    if (this.dying) {
+      // Revive: the flow reappeared (e.g. rewind-then-resume marked this
+      // creature dying because it was absent from a replayed snapshot,
+      // then it turned back up once we caught back up to live — the
+      // connection never actually closed). `dying` is otherwise a
+      // one-way ratchet toward dispose()+respawn, so without this the
+      // fish fades out and comes back as a brand-new creature with a
+      // fresh entrance animation even though nothing really happened.
+      // Sync `scl` to the current (already-shrunk, mid-fade) visual scale
+      // first so update()'s grow-back lerp eases up from where the fish
+      // visually is right now, not from a stale pre-dying memory — a
+      // smooth regrow instead of a pop back to full size. (Doesn't
+      // handle reviving into a *different* species — that's the rarer
+      // "died, then also changed class before reappearing" case, already
+      // covered by the separate class-change swap path in applySnapshot
+      // for creatures that are still alive when the class changes.)
+      this.dying = false;
+      this.dead = false;
+      this.scl = this.group.scale.x;
+    }
     this.flow = flow; // kept for the inspector
+    // Service accessory: attaches once, the first time the flow's service
+    // (or friendly proc name — see accessoryFor's doc comment) matches the
+    // table. Services don't un-resolve mid-flow, so there's no detach path;
+    // dispose() below tears it down along with the rest of the creature.
+    if (!this.accessory) {
+      const acc = accessoryFor(flow.service, flow.proc);
+      if (acc) {
+        const headX = headExtent(this.group);
+        const meshes = acc.build(this.group, headX, this.def.scale);
+        this.accessory = { meshes, headX, glyph: acc.glyph, glyphColor: acc.glyphColor, glyphAcc: 0 };
+      }
+    }
     if (this.cls === 'bigflow' && flow.proc) {
-      this.setTag(flow.service ? `${flow.proc} · ${flow.service}` : flow.proc);
+      this.setTag(flow.proc, flow.service);
     }
     this.bps = flow.inBps + flow.outBps;
     // Direction of the creature = dominant direction of the flow right now.
     if (flow.inBps > flow.outBps * 1.3) this.dir = 1;
     else if (flow.outBps > flow.inBps * 1.3) this.dir = -1;
     else this.dir = 0;
+    // Echo request/reply are symmetric, which would read as meandering —
+    // but a terminal ping should be one purposeful courier crossing the
+    // tank, so the pufferfish always swims straight through.
+    if (this.cls === 'icmp') this.dir = 1;
     this.targetScale = this.def.scale * sizeFactor(this.bps);
   }
 
@@ -120,7 +236,9 @@ class Creature {
   }
 
   // Per-species idle animation; returns a speed multiplier (squid jets).
-  animate(dt, t) {
+  // speedNorm (0..1, from update()'s rateBoost) scales tail beat amplitude
+  // so a fast-moving fish visibly beats harder, not just moves faster.
+  animate(dt, t, speedNorm = 0) {
     const a = this.group.userData.anim ?? {};
     const rate = a.rate ?? 1;
     const ph = this.phase;
@@ -130,10 +248,18 @@ class Creature {
       return mesh.userData[key];
     };
     switch (a.style) {
-      case 'wiggle':
-        a.tail.rotation.y = base(a.tail, 'y') + Math.sin(t * 6 * rate + ph) * 0.55;
+      case 'wiggle': {
+        const amp = 0.35 + 0.4 * speedNorm;
+        a.tail.rotation.y = base(a.tail, 'y') + Math.sin(t * 6 * rate + ph) * amp;
         this.group.rotation.z = Math.sin(t * 2.2 * rate + ph) * 0.05;
+        // Head-to-tail phase lag: the body yaws opposite the tail beat so
+        // the whole fish reads as one S-curve driving the tail, not a tail
+        // bolted onto a rigid hull. Runs after g.rotation.y = this.yaw is
+        // set in update() (animate() is called after heading now), so this
+        // adds on top of the heading instead of being overwritten by it.
+        this.group.rotation.y += Math.sin(t * 6 * rate + ph + Math.PI) * 0.06;
         break;
+      }
       case 'undulate':
         for (let i = 0; i < a.segments.length; i++) {
           a.segments[i].position.z = Math.sin(t * 3.6 + ph + i * 0.75) * 0.085 * i;
@@ -179,7 +305,8 @@ class Creature {
 
   // Boids: blend the truthful direction bias (download/upload) with
   // alignment + separation from same-species flockmates so schools turn
-  // together instead of merely clumping.
+  // together instead of merely clumping. O(n²) per class by design — `mates`
+  // is one species' roster and the whole reef is bounded by CAP (150).
   flockYaw(t, mates) {
     const g = this.group;
     const meander = this.wanderBase + Math.sin(t * 0.1 + this.phase) * 1.5;
@@ -212,14 +339,66 @@ class Creature {
     const g = this.group;
 
     if (this.dying) {
-      const s = g.scale.x * (1 - dt * 3.2);
+      // The fade-out rate rides `motion` like every other animation here:
+      // while paused (motion 0.05) a dying creature effectively holds
+      // instead of vanishing, so scrubbing back through the moment a flow
+      // closed shows the fish still there rather than an empty tank that
+      // quietly emptied itself under a frozen scene.
+      const s = g.scale.x * (1 - dt * 3.2 * motion);
       g.scale.setScalar(s);
       if (s < 0.02) this.dead = true;
       return;
     }
 
-    const speedMul = this.animate(dt, t) * motion;
-    const scl = THREE.MathUtils.lerp(g.scale.x, this.targetScale, dt * 2.5);
+    // Base scale is tracked separately so the sonar puff below can layer a
+    // multiplier on top without feeding back into the lerp. Hero entrance
+    // runs the lerp hot for its first ~1.2s (see constructor) so the whale
+    // reaches full size fast instead of drifting up like everything else.
+    const scaleRate = this.heroEntranceT != null && this.heroEntranceT < 1.2 ? 4.2 : 2.5;
+    if (this.heroEntranceT != null) {
+      this.heroEntranceT += dt;
+      if (this.heroEntranceT >= 1.2) this.heroEntranceT = null;
+    }
+    this.scl = THREE.MathUtils.lerp(this.scl ?? g.scale.x, this.targetScale, dt * scaleRate);
+    let scl = this.scl;
+
+    // Sonar puff: the pufferfish inflates once per echo cadence and rings
+    // the water — every visible pulse is (about) one ping round-trip.
+    if (this.cls === 'icmp') {
+      this.echoT = (this.echoT ?? Math.random()) + dt;
+      if (this.echoT >= 1.4) {
+        this.echoT = 0;
+        this.puffK = 1;
+        this.fx?.ripple(g.position, this.def.hex);
+      }
+      if (this.puffK > 0) {
+        scl *= 1 + 0.35 * Math.sin(Math.PI * this.puffK);
+        this.puffK = Math.max(0, this.puffK - dt * 1.6);
+      }
+    }
+
+    // Hover lift: +8% scale while hovered (lerped in/out), plus one soft
+    // ripple the instant hover starts — not a continuous effect.
+    if (this.hovered && !this._wasHovered) this.fx?.ripple(g.position, this.def.hex);
+    this._wasHovered = this.hovered;
+    this.hoverK = THREE.MathUtils.lerp(this.hoverK, this.hovered ? 1 : 0, dt * 6);
+    scl *= 1 + 0.08 * this.hoverK;
+
+    // Selection cue: while inspected, a persistent gentle ripple every 2s
+    // plus a slight steady scale lift, so the fish the card describes never
+    // gets lost in a crowd or behind the camera orbit.
+    this.selK = THREE.MathUtils.lerp(this.selK, this.selected ? 1 : 0, dt * 6);
+    scl *= 1 + 0.06 * this.selK;
+    if (this.selected) {
+      this.selRippleT += dt;
+      if (this.selRippleT >= 2) {
+        this.selRippleT = 0;
+        this.fx?.ripple(g.position, this.def.hex);
+      }
+    } else {
+      this.selRippleT = 0;
+    }
+
     g.scale.setScalar(Math.max(0.01, scl));
 
     // Heading: downloads → +x, uploads → -x, balanced flows meander —
@@ -229,11 +408,34 @@ class Creature {
       : this.dir === 1 ? 0
       : this.dir === -1 ? Math.PI
       : this.wanderBase + Math.sin(t * 0.1 + this.phase) * 1.5;
+    const prevYaw = this.yaw;
     this.yaw = lerpAngle(this.yaw, targetYaw, dt * (schools ? 2.3 : 1.6));
     g.rotation.y = this.yaw;
 
-    // Activity makes a creature visibly faster (capped at ~2x).
-    const rateBoost = 0.7 + Math.min(this.bps / 250_000, 1) * 1.3;
+    // Banking: free swimmers roll into turns like aircraft (rotation.x is
+    // roll about the +X facing axis — untouched by the wiggle/bob styles'
+    // rotation.z sway or the pulse style's position.y bob, so it composes
+    // cleanly with all of them). Anchored species (seahorse), the pulse
+    // (jellyfish), tangle (octopus), and coral styles are exempt — they
+    // either can't yaw meaningfully or the roll reads as jitter — and so
+    // is the ICMP courier, which swims a fixed straight line.
+    const style = g.userData.anim?.style;
+    if (this.anchorX == null && this.cls !== 'icmp' && style !== 'pulse' && style !== 'tangle' && style !== 'coral') {
+      const yawRate = dt > 1e-4 ? angleDelta(prevYaw, this.yaw) / dt : 0;
+      const bankTarget = clamp(-yawRate * 0.35, -0.5, 0.5);
+      this.bank = THREE.MathUtils.lerp(this.bank ?? 0, bankTarget, dt * 3);
+      g.rotation.x = this.bank;
+    }
+
+    // Activity makes a creature visibly faster (capped at ~2x). Pings are
+    // tiny by nature; exempt the courier so it actually crosses the tank.
+    const rateBoost = this.cls === 'icmp'
+      ? 1.25
+      : 0.7 + Math.min(this.bps / 250_000, 1) * 1.3;
+    // animate() runs after rateBoost so tail-beat amplitude (wiggle style)
+    // can scale with how active the flow actually is right now.
+    const speedNorm = clamp((rateBoost - 0.7) / 1.3, 0, 1);
+    const speedMul = this.animate(dt, t, speedNorm) * motion;
     const speed = this.def.speed * speedMul * rateBoost * motion;
     g.position.x += Math.cos(this.yaw) * speed * dt;
     g.position.z += -Math.sin(this.yaw) * speed * 0.55 * dt;
@@ -249,6 +451,31 @@ class Creature {
           y: g.position.y + 0.2,
           z: g.position.z + Math.sin(this.yaw) * back,
         }, 1, { spread: 0.18, rise: 1.1, sizeMul: this.cls === 'bigflow' ? 1.6 : 0.8 });
+      }
+    }
+
+    // Accessory: hide in step with the body when the legend ghosts this
+    // species (accessory materials deliberately don't join SPECIES_MATS —
+    // see accessories.js — so without this they'd stay fully opaque and
+    // float there next to an almost-invisible fish, which reads worse than
+    // just disappearing with it). Particles are damped by the reduced-
+    // motion multiplier same as everything else, and skipped outright below
+    // 0.5 (covers both reduced-motion's fixed 0.35 and the near-freeze 0.05
+    // used while paused) — ambient particles have no business animating
+    // when the reef itself has been told to hold still, or emitting from an
+    // accessory that's currently hidden.
+    if (this.accessory) {
+      const ghosted = isGhosted(this.cls);
+      for (const mo of this.accessory.meshes) mo.visible = !ghosted;
+      if (this.accessory.glyph) {
+        this.accessory.glyphAcc += dt * motion;
+        if (!ghosted && motion >= 0.5 && this.accessory.glyphAcc >= GLYPH_INTERVAL) {
+          this.accessory.glyphAcc = 0;
+          g.updateMatrixWorld();
+          _glyphWorld.set(this.accessory.headX, 0.4, 0);
+          g.localToWorld(_glyphWorld);
+          this.fx?.emitGlyph(_glyphWorld, this.accessory.glyph, this.accessory.glyphColor);
+        }
       }
     }
 
@@ -300,11 +527,19 @@ class Creature {
       if (o.isSprite) {
         o.material.map?.dispose();
         o.material.dispose();
-      } else if (o.isMesh && o.geometry?.attributes && !seen.has(o.geometry)) {
+        return;
+      }
+      if (!o.isMesh) return;
+      if (o.geometry?.attributes && o.userData.ownGeo && !seen.has(o.geometry)) {
         // Only dispose per-creature geometry (manta wings); shared unit
         // primitives in the species cache must survive.
-        if (o.userData.ownGeo) { o.geometry.dispose(); seen.add(o.geometry); }
+        o.geometry.dispose();
+        seen.add(o.geometry);
       }
+      // Accessory meshes (accessories.js) build their own per-instance
+      // material but share module-level unit geometry across every
+      // accessory — so only the material needs disposing here.
+      if (o.userData.accessoryOwned) o.material.dispose();
     });
   }
 }
@@ -321,20 +556,37 @@ export class Reef {
 
   applySnapshot(snap) {
     const present = new Set();
+    // CAP budgets creatures that are actually swimming. Dying bodies — and
+    // the ':old' rekeyed leftovers from a class swap — are already on their
+    // way out, so counting them against the cap blocks spawns that should
+    // succeed. That bit hardest on a hard rewind: scrubbing back to a busy
+    // 150-flow snapshot found the map "full" of fading corpses and
+    // repopulated the tank with nothing at all.
+    let alive = 0;
+    for (const c of this.creatures.values()) if (!c.dying) alive++;
+
     for (const flow of snap.flows) {
       present.add(flow.id);
       const existing = this.creatures.get(flow.id);
-      if (existing && !existing.dying && existing.cls !== flow.cls) {
+      if (existing && existing.cls !== flow.cls) {
         // Class changed (whale-shark promotion/demotion): swap the body.
+        // This also runs for a DYING creature whose flow reappears under a
+        // new class (rewind past its dropout, then forward again).
+        // updateFromFlow's revive path can only bring a fish back as its
+        // original species, so reviving in place there would leave, e.g.,
+        // an HTTPS reef tang carrying whale-shark stats and no name tag.
+        if (!existing.dying) alive--;
         existing.die();
         this.creatures.set(flow.id + ':old' + Math.random(), existing);
         this.creatures.delete(flow.id);
       }
       const current = this.creatures.get(flow.id);
       if (current) {
+        if (current.dying) alive++; // updateFromFlow revives it on the next line
         current.updateFromFlow(flow);
-      } else if (this.creatures.size < CAP) {
+      } else if (alive < CAP) {
         this.creatures.set(flow.id, new Creature(flow, this.scene, this.fx));
+        alive++;
       }
     }
     for (const [id, c] of this.creatures) {
@@ -411,6 +663,13 @@ export class Reef {
     }
     for (const [key, coral] of this.corals) {
       if (!present.has(key)) {
+        // Mark it dead before detaching: the inspector's camera-follow
+        // lerps toward `selected.group.position` every frame and only
+        // releases on `selected.dead`, so a selected coral that vanishes
+        // (a rewind to before its listener existed, a server shutting down)
+        // would otherwise leave the camera tracking a detached group
+        // forever.
+        coral.dead = true;
         this.scene.remove(coral.group);
         this.corals.delete(key);
       }

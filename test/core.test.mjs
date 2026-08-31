@@ -33,8 +33,8 @@ test('falls back to local port only for unconnected sockets', () => {
 // ---------- nettop parsing ----------
 
 test('parses ipv4, ipv6, and wildcard endpoints', () => {
-  assert.deepEqual(parseEndpoint('192.168.50.187:52656', 4), {
-    addr: '192.168.50.187', port: 52656,
+  assert.deepEqual(parseEndpoint('192.168.1.42:52656', 4), {
+    addr: '192.168.1.42', port: 52656,
   });
   assert.deepEqual(parseEndpoint('fe80::b4e8:66ff:fe85:fd56%en14.49155', 6), {
     addr: 'fe80::b4e8:66ff:fe85:fd56%en14', port: 49155,
@@ -51,7 +51,7 @@ test('parses process, connection, listen, and header lines', () => {
   assert.deepEqual(proc, { type: 'proc', proc: 'remoted', pid: 581 });
 
   const conn = parseLine(
-    '07:36:57.903119,tcp4 192.168.50.187:52656<->17.57.144.183:5223,en0,Established,7441009,2083959,'
+    '07:36:57.903119,tcp4 192.168.1.42:52656<->17.57.144.183:5223,en0,Established,7441009,2083959,'
   );
   assert.equal(conn.type, 'conn');
   assert.equal(conn.proto, 'tcp');
@@ -265,8 +265,8 @@ test('lsof reveals peers for wildcard QUIC sockets, enriching flows', async () =
   const { enrichSnapshot } = await import('../lib/services.mjs');
   const peers = parseLsofUdp([
     'COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME',
-    'Google 123 paul 45u IPv6 0xdead 0t0 UDP [2600:1:2::3]:51008->[2607:f8b0:400e:c0a::88]:443',
-    'firefox 99 paul 12u IPv4 0xbeef 0t0 UDP 192.168.50.187:55555->142.250.69.78:443',
+    'Google 123 user 45u IPv6 0xdead 0t0 UDP [2600:1:2::3]:51008->[2607:f8b0:400e:c0a::88]:443',
+    'firefox 99 user 12u IPv4 0xbeef 0t0 UDP 192.168.1.42:55555->142.250.69.78:443',
     'syslogd 1 root 5u IPv4 0xcafe 0t0 UDP *:514', // unconnected: ignored
   ].join('\n'));
   assert.equal(peers.get(51008), '2607:f8b0:400e:c0a::88:443');
@@ -286,7 +286,7 @@ test('lsof reveals peers for wildcard QUIC sockets, enriching flows', async () =
 test('parses tcpdump icmp lines and tracks ping pairs', async () => {
   const { parseIcmpLine, IcmpTracker, mergeIcmp } = await import('../lib/icmp.mjs');
   const req = parseIcmpLine(
-    '12:00:00.000001 IP 192.168.50.187 > 8.8.8.8: ICMP echo request, id 7, seq 1, length 64'
+    '12:00:00.000001 IP 192.168.1.42 > 8.8.8.8: ICMP echo request, id 7, seq 1, length 64'
   );
   assert.equal(req.kind, 'request');
   assert.equal(req.dst, '8.8.8.8');
@@ -296,7 +296,7 @@ test('parses tcpdump icmp lines and tracks ping pairs', async () => {
   const tracker = new IcmpTracker();
   tracker.note(req, 1000);
   tracker.note(parseIcmpLine(
-    '12:00:00.010 IP 8.8.8.8 > 192.168.50.187: ICMP echo reply, id 7, seq 1, length 64'
+    '12:00:00.010 IP 8.8.8.8 > 192.168.1.42: ICMP echo reply, id 7, seq 1, length 64'
   ), 1010);
   const flows = tracker.drain(2000, 1);
   assert.equal(flows.length, 1);

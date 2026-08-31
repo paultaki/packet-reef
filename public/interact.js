@@ -4,17 +4,27 @@
 
 import * as THREE from 'three';
 import { SPECIES } from './species.js';
-import { formatRate } from './hud.js';
+import { formatRate } from './format.js';
 
 const HOVER_INTERVAL = 0.09;
 const CLOSED_LINGER_MS = 3000;
+// A cursor parked near a creature's silhouette edge flickers raycast hit/miss
+// at the 90ms poll cadence during camera orbit. Only clear the hover flag
+// once this many ms have passed since the *last actual hit* — a flicker
+// keeps refreshing that timestamp on every hit, so it never accumulates
+// enough elapsed time to clear, but a genuine flick-away-then-freeze does
+// (within roughly 2-3 poll intervals). This also fixes a real hover-away
+// staying stuck: the raycast now runs on this interval unconditionally
+// (not gated on pointer movement — see update()), so staleness is always
+// caught even with a perfectly still mouse.
+const HOVER_CLEAR_MS = 200;
 
 export function createInteraction({ camera, controls, reef, histories, renderer, onSelect }) {
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
-  let pointerDirty = false;
   let hoverAcc = 0;
   let hovered = null;
+  let lastHitAt = 0;
   let selected = null;
   let closedAt = null;
 
@@ -53,19 +63,53 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
   let lastMove = { x: 0, y: 0 };
   addEventListener('pointermove', (e) => {
     lastMove = { x: e.clientX, y: e.clientY };
-    pointerDirty = true;
     if (el.chip && !el.chip.hidden) {
       el.chip.style.transform = `translate(${e.clientX + 14}px, ${e.clientY + 10}px)`;
     }
   });
 
+  // Two lines: creature (species), then "proc → remote" with the live
+  // rate — built via textContent + '\n', styled with white-space: pre-line.
+  // A resolved PTR record can run far longer than the chip's 240px — the
+  // whale name tag already truncates for the same reason, and the chip
+  // needs it more, since it floats free next to the cursor.
+  const REMOTE_MAX = 48;
+  function shortRemote(remote) {
+    if (!remote) return 'local broadcast';
+    return remote.length > REMOTE_MAX ? `${remote.slice(0, REMOTE_MAX - 1)}…` : remote;
+  }
+
+  function chipText(creature) {
+    const def = SPECIES[creature.cls] ?? SPECIES.tcpOther;
+    const flow = creature.flow ?? {};
+    const rate = formatRate((flow.inBps ?? 0) + (flow.outBps ?? 0));
+    const line1 = `${def.creature} (${def.label})`;
+    const line2 = `${flow.proc ?? '—'} → ${shortRemote(flow.remote)} · ${rate}`;
+    return `${line1}\n${line2}`;
+  }
+
+  function setHovered(creature) {
+    if (creature === hovered) return;
+    if (hovered) hovered.hovered = false; // fish.js owns the lift/ripple mechanics
+    hovered = creature;
+    if (hovered) hovered.hovered = true;
+  }
+
   function refreshHover() {
-    hovered = creatureAt(lastMove.x, lastMove.y);
-    renderer.domElement.style.cursor = hovered ? 'pointer' : '';
-    if (hovered) {
-      const def = SPECIES[hovered.cls] ?? SPECIES.tcpOther;
-      const who = hovered.flow?.service ?? hovered.flow?.proc ?? '';
-      el.chip.textContent = `${def.creature} · ${who}`;
+    const hit = creatureAt(lastMove.x, lastMove.y);
+    if (hit) {
+      lastHitAt = performance.now();
+      setHovered(hit); // instant on any real hit, including a direct A→B switch
+    } else if (hovered && performance.now() - lastHitAt > HOVER_CLEAR_MS) {
+      setHovered(null);
+    }
+    // Chip visibility tracks the raw hit instantly (visual honesty — it
+    // should never lag or lie about what's under the cursor right now),
+    // independent of the debounced hover flag that drives the ripple/lift.
+    renderer.domElement.style.cursor = hit ? 'pointer' : '';
+    if (hit) {
+      const def = SPECIES[hit.cls] ?? SPECIES.tcpOther;
+      el.chip.textContent = chipText(hit);
       el.chip.style.setProperty('--chip-color', def.css);
       el.chip.hidden = false;
       el.chip.style.transform = `translate(${lastMove.x + 14}px, ${lastMove.y + 10}px)`;
@@ -77,7 +121,9 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
   // ---- selection ----
 
   function select(creature) {
+    if (selected) selected.selected = false; // fish.js owns the lift/ripple mechanics
     selected = creature;
+    if (selected) selected.selected = true;
     closedAt = null;
     el.card.hidden = !creature;
     if (creature) {
@@ -94,6 +140,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
     el.creature.textContent = def.creature;
     el.cls.textContent = def.label;
     el.proc.textContent = flow.proc ?? '—';
+    el.proc.title = flow.procRaw && flow.procRaw !== flow.proc ? flow.procRaw : '';
     el.service.textContent = flow.service ?? '—';
     el.remote.textContent = flow.remote ?? 'local broadcast';
     el.rateIn.textContent = formatRate(flow.inBps ?? 0);
@@ -137,6 +184,10 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
   // ---- keyboard ----
 
   addEventListener('keydown', (e) => {
+    // Same body guard the Space and P shortcuts use in app.js — a future
+    // text field (or the focused legend rows today) shouldn't have its
+    // keystrokes stolen by a global shortcut.
+    if (e.target !== document.body) return;
     if (e.key === 'Escape') select(null);
     if (e.key === 'h' || e.key === 'H') {
       document.body.classList.toggle('photo');
@@ -145,8 +196,14 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
 
   return {
     isFollowing: () => !!selected,
+    clearSelection: () => select(null),
     onSample() {
       if (!selected) return;
+      // A creature can come back from dying (fish.js's revive path: rewind
+      // past a dropout, then catch back up to live). Without clearing the
+      // timestamp, the card would still auto-close three seconds after the
+      // ORIGINAL dropout even though the connection is demonstrably open.
+      if (!selected.dying) closedAt = null;
       if (selected.dying && closedAt == null) closedAt = performance.now();
       if (closedAt && performance.now() - closedAt > CLOSED_LINGER_MS) {
         select(null);
@@ -155,10 +212,26 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
       renderCard();
     },
     update(dt) {
+      // A hovered creature that starts dying drops out of raycasting
+      // (creatureAt filters !c.dying), but without this it would keep its
+      // stale hovered flag — and the lift/ripple/chip with it — until the
+      // clear timer catches up. Catch it every frame instead.
+      if (hovered?.dying) {
+        setHovered(null);
+        el.chip.hidden = true;
+      }
+      // Poll the raycast on this cadence unconditionally — NOT gated on
+      // pointer movement. A gate here was the round-1 bug: with the mouse
+      // frozen (whether genuinely still hovering, or having just flicked
+      // off to open water), no further raycasts ever ran, so a stale
+      // `hovered` — and its lift/ripple — could stick indefinitely. Running
+      // this every ~90ms regardless keeps `hovered` (and the chip's live
+      // rate, which refreshHover() also rebuilds on every hit) honest
+      // whether or not the cursor is moving, and it's cheap enough (one
+      // raycast against the creature roots) to run continuously.
       hoverAcc += dt;
-      if (pointerDirty && hoverAcc >= HOVER_INTERVAL) {
+      if (hoverAcc >= HOVER_INTERVAL) {
         hoverAcc = 0;
-        pointerDirty = false;
         refreshHover();
       }
       if (selected) {

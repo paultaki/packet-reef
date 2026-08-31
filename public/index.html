@@ -7,18 +7,12 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#06212f" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&display=swap"
-    rel="stylesheet"
-  />
   <link rel="stylesheet" href="/styles.css" />
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+        "three": "/vendor/three.module.js",
+        "three/addons/": "/vendor/addons/"
       }
     }
   </script>
@@ -35,7 +29,12 @@
     <span class="dot" data-state="connecting"></span>
     <span class="status-text">connecting…</span>
     <button id="sound-toggle" aria-label="Toggle sound" title="underwater ambience" data-on="false">🔇</button>
+    <button id="cinema-toggle" aria-label="Start cinema tour" title="cinema tour — also starts on its own when idle (C)">🎬</button>
+    <button id="daynight-toggle" aria-label="Day and night cycle: auto" title="day &amp; night follow your clock">🌓</button>
+    <button id="photo-toggle" aria-label="Save a photo card" title="save a photo card (P)">📷</button>
   </div>
+
+  <div id="shutter-flash" aria-hidden="true"></div>
 
   <nav class="hud hud--legend" id="legend" aria-label="Traffic legend">
     <h2>In the water</h2>
@@ -84,8 +83,18 @@
   <footer class="hud hud--hint">
     every creature is a real connection · size = live throughput ·
     swims <span class="dir">→</span> downloading, <span class="dir">←</span> uploading ·
-    click a creature to identify it · <kbd>H</kbd> hides the HUD
+    click a creature to identify it · <kbd>H</kbd> hides the HUD · <kbd>C</kbd> cinema tour ·
+    <kbd>space</kbd> pause · <kbd>P</kbd> save a photo card · drag the tide to rewind ·
+    <code>ping</code> anything to summon the pufferfish
   </footer>
+
+  <div id="cinema-overlay" aria-hidden="true">
+    <div class="cine-bar cine-bar--top"></div>
+    <div class="cine-bar cine-bar--bottom"></div>
+    <p id="cine-caption"></p>
+  </div>
+
+  <p id="tour-caption" class="hud" aria-live="polite"></p>
 
   <noscript><p class="noscript">Packet Reef needs JavaScript + WebGL.</p></noscript>
   <script type="module" src="/app.js"></script>

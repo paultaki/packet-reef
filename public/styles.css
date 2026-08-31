@@ -1,5 +1,21 @@
 /* Packet Reef — deep-lagoon dusk HUD */
 
+/* One VARIABLE font file (wght axis 300-700), declared as a weight RANGE.
+   Fix: this shipped as two byte-identical copies of the same variable font,
+   each pinned to a single font-weight descriptor — which doesn't activate
+   the axis, so the browser rendered every weight at the file's default
+   instance (Light 300) and bold was indistinguishable from body text.
+   `font-weight: 300 700` tells the browser the axis range this file covers;
+   the woff2-variations format hint is for older engines, with a plain woff2
+   fallback for anything that doesn't recognize it (current Safari, Chrome,
+   and Firefox all take the first entry). */
+@font-face {
+  font-family: 'Space Grotesk';
+  src: url('/fonts/space-grotesk.woff2') format('woff2-variations'),
+       url('/fonts/space-grotesk.woff2') format('woff2');
+  font-weight: 300 700; font-display: swap;
+}
+
 :root {
   --ink: oklch(96% 0.02 220);
   --ink-dim: oklch(78% 0.04 220);
@@ -96,7 +112,7 @@ html, body {
 .dot[data-state='reconnecting'] { background: oklch(80% 0.16 75); }
 @keyframes pulse { 50% { opacity: 0.45; } }
 
-#sound-toggle {
+#sound-toggle, #cinema-toggle, #daynight-toggle, #photo-toggle {
   background: none; border: none;
   font-size: 13px;
   cursor: pointer;
@@ -106,8 +122,30 @@ html, body {
   filter: grayscale(0.4);
   transition: filter 0.2s ease, transform 0.15s ease;
 }
-#sound-toggle:hover { transform: scale(1.15); filter: none; }
+#sound-toggle:hover, #cinema-toggle:hover, #daynight-toggle:hover, #photo-toggle:hover { transform: scale(1.15); filter: none; }
 #sound-toggle[data-on='true'] { filter: none; }
+#daynight-toggle[data-override]:not([data-override='']) { filter: none; }
+
+/* shutter flash (P / 📷): a white pulse standing in for a physical shutter.
+   Fix round 1: a single shared transition made both directions fade at the
+   same 90ms, which read as a soft double-pulse rather than a flash. Real
+   camera shutters pop instantly and fade — so the .flash rule turns its
+   own transition off (an instant jump to full opacity the moment the class
+   lands), and only the base rule carries a transition, which is what
+   governs the *removal* of .flash 120ms later (app.js's setTimeout),
+   giving a ~200ms fade-out back to invisible. Opacity-only so it stays
+   compositor-friendly; skipped entirely under reduced motion (app.js never
+   adds the class in that case) with a CSS backstop below in case that
+   guard is ever bypassed. */
+#shutter-flash {
+  position: fixed; inset: 0;
+  z-index: 20;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease-out;
+}
+#shutter-flash.flash { opacity: 0.85; transition: none; }
 
 /* legend */
 .hud--legend {
@@ -283,9 +321,11 @@ html, body {
   border: 1px solid var(--hairline);
   border-left: 3px solid var(--chip-color, #fff);
   border-radius: 8px;
-  padding: 5px 9px;
+  padding: 6px 10px;
   font-size: 11.5px;
-  white-space: nowrap;
+  line-height: 1.5;
+  white-space: pre-line;
+  max-width: 240px;
   backdrop-filter: blur(8px);
 }
 
@@ -293,12 +333,89 @@ html, body {
 body.photo .hud, body.photo #hover-chip { opacity: 0 !important; pointer-events: none !important; }
 .hud { transition: opacity 0.4s ease; }
 
+/* cinema mode (C / 🎬 / idle screensaver): letterbox + title cards */
+body.cinema .hud, body.cinema #hover-chip {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+#cinema-overlay { pointer-events: none; }
+.cine-bar {
+  position: fixed; left: 0; right: 0;
+  z-index: 3;
+  height: clamp(40px, 7vh, 86px);
+  background: oklch(5% 0.015 240);
+  transition: transform 1.1s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.cine-bar--top { top: 0; transform: translateY(-101%); }
+.cine-bar--bottom { bottom: 0; transform: translateY(101%); }
+body.cinema .cine-bar { transform: none; }
+#cine-caption {
+  position: fixed;
+  left: 50%; bottom: calc(clamp(40px, 7vh, 86px) + 22px);
+  transform: translateX(-50%);
+  z-index: 4;
+  margin: 0;
+  max-width: 80vw;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--ink);
+  text-shadow: 0 2px 18px oklch(8% 0.03 240 / 0.9);
+  opacity: 0;
+  transition: opacity 0.9s ease;
+}
+body.cinema #cine-caption.show { opacity: 1; }
+
+/* guided first dive (Task 11): a plain-language caption card, styled like
+   the rest of the HUD (it inherits .hud's glass card) rather than cinema's
+   full-bleed letterboxed documentary look — the tour hands the camera
+   around, it doesn't take the whole screen over. */
+#tour-caption {
+  left: 50%; bottom: 28px;
+  z-index: 6; /* above the HUD, which stays visible during the tour */
+  max-width: min(560px, 86vw);
+  padding: 12px 22px;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.6s ease, transform 0.6s ease;
+  transform: translate(-50%, 8px);
+}
+#tour-caption.show { opacity: 1; transform: translate(-50%, 0); }
+.tour-species { font-weight: 700; }
+
+/* Shot 3 fallback (no coral this session): point at the legend itself
+   instead of a 3D target — a gentle pulse on the card the caption is
+   already talking about. Never triggered under reduced motion (the tour
+   doesn't run at all in that case), so no separate reduced-motion override
+   is needed here. */
+#legend.tour-point { animation: tour-legend-pulse 1.6s ease-in-out infinite; }
+@keyframes tour-legend-pulse {
+  0%, 100% { box-shadow: 0 18px 40px oklch(8% 0.03 240 / 0.35); border-color: var(--hairline); }
+  50% {
+    box-shadow: 0 18px 40px oklch(8% 0.03 240 / 0.35), 0 0 0 2px oklch(83% 0.11 200 / 0.55);
+    border-color: oklch(83% 0.11 200 / 0.7);
+  }
+}
+
 kbd {
   font-family: var(--font-num);
   font-size: 10px;
   border: 1px solid var(--hairline);
   border-radius: 4px;
   padding: 1px 4px;
+}
+.hud--hint code {
+  font-family: var(--font-num);
+  font-size: 11px;
+  color: var(--ink-dim);
 }
 
 /* hint footer */
@@ -313,6 +430,17 @@ kbd {
   white-space: nowrap;
 }
 .hud--hint .dir { color: var(--ink-dim); }
+
+/* guided first dive: the hint footer sits at bottom:18px, directly under
+   #tour-caption's bottom:28px card — fade it out for the tour's duration
+   instead of letting the two overlap, and let it fade back in on handback
+   (body.touring is added in tour.js's start() and removed in finish()). */
+body.touring .hud--hint { opacity: 0; pointer-events: none; transition: opacity 0.4s ease; }
+/* The hover chip is fixed-positioned and follows the cursor, so during the
+   guided dive it pops straight over the tour caption. Hide it outright for
+   the tour's ~20 s (same idea as the photo/cinema hides above, but the chip
+   is `hidden`-toggled from JS, so display wins over an opacity rule here). */
+body.touring #hover-chip { display: none; }
 
 .noscript {
   position: fixed; inset: 40% 0 auto; text-align: center;

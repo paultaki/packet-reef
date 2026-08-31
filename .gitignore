@@ -1,2 +1,10 @@
 node_modules/
 .DS_Store
+*.tgz
+
+# session scratch dirs
+.claude/
+.superpowers/
+
+# internal build plans (the design spec in docs/superpowers/specs stays)
+docs/superpowers/plans/

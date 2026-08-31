@@ -2,7 +2,9 @@
 # 🐠 Packet Reef launcher — double-click to start the reef and open it.
 # Close this Terminal window to stop the server.
 
-REEF_DIR="$HOME/Development/Playground/packet-reef"
+# The repo is wherever this script lives — ${0:A:h} is zsh for "absolute
+# path of this file, directory part," so a clone anywhere works.
+REEF_DIR="${0:A:h}"
 URL="http://localhost:7333"
 
 # Already swimming? Just open it.

@@ -39,20 +39,50 @@ export function createAudio() {
     src.start();
   }
 
-  async function play(name, level) {
+  // src -> gain -> [optional lowpass] -> panner -> master. `pan` is
+  // ndc-derived stereo position ([-1, 1], see app.js panFor); the
+  // lowpass sweep is whale-only, giving the call a sense of closing
+  // distance as it announces a new heavy transfer.
+  async function play(name, level, pan = 0) {
     if (!on || !ctx) return;
     const buf = await loadBuffer(name);
     const src = ctx.createBufferSource();
     src.buffer = buf;
     const g = ctx.createGain();
     g.gain.value = level;
-    src.connect(g).connect(master);
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = pan;
+
+    let last = g;
+    if (name === 'whale') {
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(400, ctx.currentTime);
+      filter.frequency.linearRampToValueAtTime(1200, ctx.currentTime + 1.5);
+      last.connect(filter);
+      last = filter;
+    }
+
+    src.connect(g);
+    last.connect(panner).connect(master);
     src.start();
+  }
+
+  // localStorage throws outright (not just returns null) in cookie-blocked
+  // contexts — same guard tour.js uses. An unguarded read on the init path
+  // below used to take the whole module down with it, white-screening the
+  // app; sound preference is the least important thing here, so both
+  // accesses fail soft.
+  function readPref() {
+    try { return localStorage.getItem(STORE_KEY); } catch { return null; }
+  }
+  function writePref(value) {
+    try { localStorage.setItem(STORE_KEY, value); } catch { /* private window — best effort only */ }
   }
 
   async function setOn(next) {
     on = next;
-    localStorage.setItem(STORE_KEY, next ? '1' : '0');
+    writePref(next ? '1' : '0');
     if (next) {
       await ensureCtx();
       await ctx.resume();
@@ -64,7 +94,7 @@ export function createAudio() {
 
   // Restore a previously-enabled preference on the first user gesture
   // (browsers refuse audio before one).
-  if (localStorage.getItem(STORE_KEY) === '1') {
+  if (readPref() === '1') {
     const arm = () => { setOn(true); removeEventListener('pointerdown', arm); };
     addEventListener('pointerdown', arm);
   }
@@ -72,12 +102,12 @@ export function createAudio() {
   return {
     isOn: () => on,
     toggle: () => setOn(!on),
-    whale() {
+    whale(pan = 0) {
       const now = performance.now();
       if (now - lastWhale < WHALE_COOLDOWN_MS) return;
       lastWhale = now;
-      play('whale', 0.55);
+      play('whale', 0.55, pan);
     },
-    ping: () => play('ping', 0.3),
+    ping: (pan = 0) => play('ping', 0.3, pan),
   };
 }

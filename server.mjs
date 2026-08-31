@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { createSampleParser } from './lib/nettop.mjs';
 import { Aggregator } from './lib/aggregate.mjs';
 import { parseIcmpLine, IcmpTracker, mergeIcmp } from './lib/icmp.mjs';
+import { parsePsPings, PingWatcher } from './lib/pingwatch.mjs';
 import { enrichSnapshot } from './lib/services.mjs';
 import { ReverseCache } from './lib/resolve.mjs';
 import { parseLsofUdp } from './lib/lsof.mjs';
@@ -32,6 +33,7 @@ const MIME = {
   '.json': 'application/json',
   '.webmanifest': 'application/manifest+json',
   '.mp3': 'audio/mpeg',
+  '.woff2': 'font/woff2',
 };
 
 const clients = new Set();
@@ -63,7 +65,7 @@ function startCapture() {
     }
     const ts = Date.now();
     lastSnapshot = enrichSnapshot(
-      mergeIcmp(aggregator.ingest(rows, ts), icmp.drain(ts)),
+      mergeIcmp(aggregator.ingest(rows, ts), [...icmp.drain(ts), ...pingWatch.flows()]),
       reverseCache,
       udpPeers
     );
@@ -111,16 +113,32 @@ function pollUdpPeers() {
 setInterval(pollUdpPeers, 5000).unref();
 pollUdpPeers();
 
-// Optional ICMP sidecar: only possible when /dev/bpf is readable (e.g.
-// Wireshark's ChmodBPF is installed). Without it, pings simply stay
-// invisible — same as nettop — and the pufferfish waits.
+// ICMP sidecar, two tiers. When /dev/bpf is readable (ChmodBPF installed)
+// a tcpdump filtered to icmp/icmp6 measures real ping bytes. Otherwise we
+// fall back to watching `ps` for live ping processes — `ping 8.8.8.8` in
+// any terminal still summons the pufferfish, with rates estimated from
+// ping's own flags (see lib/pingwatch.mjs).
 const icmp = new IcmpTracker();
+const pingWatch = new PingWatcher();
+
+function pollPings() {
+  const child = spawn('/bin/ps', ['-axo', 'pid=,command='], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  let out = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (c) => { out += c; });
+  child.on('exit', () => pingWatch.update(parsePsPings(out), Date.now()));
+  child.on('error', () => {});
+}
 
 async function startIcmpCapture() {
   try {
     await access('/dev/bpf0', fsConstants.R_OK);
   } catch {
-    console.log('[capture] /dev/bpf not readable — ICMP (pufferfish) disabled; install ChmodBPF to enable');
+    console.log('[capture] /dev/bpf not readable — pufferfish will watch for ping processes via ps instead');
+    setInterval(pollPings, 1000).unref();
+    pollPings();
     return;
   }
   const child = spawn('/usr/sbin/tcpdump', ['-nn', '-q', '-l', 'icmp or icmp6'], {

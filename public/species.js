@@ -10,12 +10,15 @@ const GEO = new Map();
 function geo(kind) {
   if (!GEO.has(kind)) {
     GEO.set(kind, {
-      sphere: () => new THREE.SphereGeometry(1, 9, 7),
+      // Bumped for the realism pass (smooth shading now relies on having
+      // enough vertices to interpolate normals across) — still tiny
+      // geometry, cached once and shared across every creature.
+      sphere: () => new THREE.SphereGeometry(1, 16, 12),
       dome: () => new THREE.SphereGeometry(1, 10, 7, 0, Math.PI * 2, 0, Math.PI / 2),
       cone: () => new THREE.ConeGeometry(1, 1, 7),
       cyl: () => new THREE.CylinderGeometry(1, 1, 1, 6),
       box: () => new THREE.BoxGeometry(1, 1, 1),
-      capsule: () => new THREE.CapsuleGeometry(1, 1, 3, 8),
+      capsule: () => new THREE.CapsuleGeometry(1, 1, 6, 12),
       torus: () => new THREE.TorusGeometry(1, 0.28, 6, 10, Math.PI * 1.5),
     }[kind]());
   }
@@ -27,31 +30,106 @@ function geo(kind) {
 const MATS = new Map();
 const SPECIES_MATS = new Map(); // cls -> [{ material, base }]
 let currentCls = 'shared';
+// Remembered so mat() can apply the currently active night glow to a
+// material at registration time — see setNightGlow and the mat() call site.
+let lastNightGlow = 0;
+// Same idea for the spotlight/solo ghost state. Declared up here rather
+// than beside setSpotlight so mat() can read it without any dependence on
+// module-evaluation order — see the mat() call site and isGhosted below.
+let activeSpotlight = null;
+
+// Shared clock for the creature caustic term below. Every species material
+// reads this exact object as its `uCausticTime` uniform, so one write here
+// each frame (setCreatureTime) animates the whole reef with no per-material
+// loop — mirrors how the floor shader in ocean.js takes its uTime.
+const TIME = { value: 0 };
+export function setCreatureTime(t) {
+  TIME.value = t;
+}
 
 // Fresnel rim: a cool backlit edge that lifts creatures off the deep water.
 // Injected after normal_fragment so it works with flat-shaded normals.
-function addRim(material, colorHex) {
+// Also injects a subtle caustic term — same 2-sin language as the floor
+// shader, sampled at world position and gated to upward-facing skin only —
+// so creatures read as genuinely lit from above, not just rim-lit props.
+//
+// Task 5 folds two more effects into this SAME onBeforeCompile (one replace
+// per chunk, not a second handler chained on top — a second handler would
+// silently clobber whichever one set shader.fragmentShader last):
+//   - Counter-shading: object-space-Y color mix, dark back / light belly,
+//     like real fish. Object-space so it rides with the fish as it banks
+//     rather than reading as a world-fixed stripe.
+//   - Jelly glow (opt-in via `jellyGlow`): fresnel-driven opacity (more
+//     visible edge-on) plus a pulse-brightened emissive term. Jellyfish
+//     materials are cached per-species and shared across every jelly on
+//     screen, so there's no per-creature material to drive from that
+//     creature's own pulse phase — instead every jelly reads the same
+//     shared TIME uniform this file already uses for the caustic term, so
+//     the whole species glows in lockstep: a "bioluminescent chorus" that
+//     costs one shared uniform, not N materials or a per-frame JS loop.
+function addRim(material, colorHex, { jellyGlow = false } = {}) {
   const rim = new THREE.Color(colorHex).lerp(new THREE.Color(0xbfe9ff), 0.6);
+  const belly = new THREE.Color(colorHex).lerp(new THREE.Color(0xdfeef5), 0.45);
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uRimColor = { value: rim };
-    shader.fragmentShader = ('uniform vec3 uRimColor;\n' + shader.fragmentShader).replace(
+    shader.uniforms.uCausticTime = TIME;
+    shader.uniforms.uBellyColor = { value: belly };
+    // worldpos_vertex's own body is gated behind USE_ENVMAP/USE_SHADOWMAP/etc,
+    // none of which these materials set — so it's used only as an anchor
+    // point here, not as a source of a `worldPosition` variable to reuse.
+    shader.vertexShader = (
+      'varying vec3 vCausticWorld;\nvarying float vCausticUp;\nvarying float vObjY;\n' + shader.vertexShader
+    ).replace(
+      '#include <worldpos_vertex>',
+      `#include <worldpos_vertex>
+      vCausticWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+      vCausticUp = normalize(mat3(modelMatrix) * objectNormal).y;
+      vObjY = position.y;`
+    );
+    shader.fragmentShader = (
+      'uniform vec3 uRimColor;\nuniform float uCausticTime;\nuniform vec3 uBellyColor;\nvarying vec3 vCausticWorld;\nvarying float vCausticUp;\nvarying float vObjY;\n' + shader.fragmentShader
+    ).replace(
       '#include <emissivemap_fragment>',
       `#include <emissivemap_fragment>
       {
+        // Counter-shading, ahead of the lighting accumulation below so the
+        // mixed albedo is what actually gets lit, not just tinted after.
+        diffuseColor.rgb = mix(uBellyColor, diffuseColor.rgb, smoothstep(-0.4, 0.3, vObjY));
+      }
+      {
         float fres = pow(1.0 - saturate(dot(normalize(normal), normalize(vViewPosition))), 3.0);
         totalEmissiveRadiance += uRimColor * fres * 0.45;
-      }`
+        ${jellyGlow ? 'diffuseColor.a *= mix(0.55, 1.0, fres);' : ''}
+      }
+      {
+        vec2 q = vCausticWorld.xz * 0.085 + vec2(uCausticTime * 0.05, uCausticTime * 0.033);
+        float cv = sin(q.x * 6.2831 + sin(q.y * 4.0 + uCausticTime * 0.7))
+                 * sin(q.y * 6.2831 + sin(q.x * 3.0 - uCausticTime * 0.5));
+        // Fix round 1 (visual QA): 0.18 was confirmable only as a faint,
+        // marginal brightening in a tight close-up on a large creature
+        // (whale shark) — bumped to the approved ceiling so it reads
+        // clearly without needing a macro lens.
+        totalEmissiveRadiance += vec3(0.55, 0.78, 0.85) * pow(max(0.0, cv), 2.0) * max(vCausticUp, 0.0) * 0.25;
+      }
+      ${jellyGlow ? `{
+        // Chorus pulse: brightens in sync with the contraction beat via the
+        // shared clock (see function comment above for why it's shared).
+        float jellyPulse = sin(uCausticTime * 2.0) * 0.5 + 0.5;
+        totalEmissiveRadiance *= 1.0 + jellyPulse * 0.6;
+      }` : ''}`
     );
   };
 }
 
 function mat(color, opts = {}) {
-  const key = `${currentCls}|${color}|${opts.transparent ? opts.opacity : 1}|${opts.emissive ?? 0}|${opts.mapName ?? ''}`;
+  const key = `${currentCls}|${color}|${opts.transparent ? opts.opacity : 1}|${opts.emissive ?? 0}|${opts.mapName ?? ''}|${opts.flat ? 'f' : ''}|${opts.jellyGlow ? 'j' : ''}`;
   if (!MATS.has(key)) {
     const material = new THREE.MeshStandardMaterial({
       color,
       map: opts.map ?? null,
-      flatShading: true,
+      // Organic bodies get smooth shading; only coral (and ocean.js's
+      // rocks, untouched here) keep the faceted low-poly look.
+      flatShading: !!opts.flat,
       roughness: 0.65,
       metalness: 0.05,
       emissive: opts.emissive ?? 0x000000,
@@ -61,7 +139,16 @@ function mat(color, opts = {}) {
       side: opts.side ?? THREE.FrontSide,
       depthWrite: opts.transparent ? false : true,
     });
-    addRim(material, color);
+    addRim(material, color, { jellyGlow: !!opts.jellyGlow });
+    // Fix round 1: Three's default customProgramCacheKey is
+    // onBeforeCompile.toString() — identical source text for every material
+    // built here regardless of the jellyGlow closure value, since the
+    // ternary is baked into the function body, not its stringified form. A
+    // jellyGlow material compiled after a plain one was silently reusing the
+    // plain material's cached GL program (and its onBeforeCompile edits),
+    // so the pulse/fresnel-opacity code never actually ran. Keying on the
+    // one flag that changes the injected GLSL forces a distinct program.
+    material.customProgramCacheKey = () => (opts.jellyGlow ? 'jellyGlow' : 'plain');
     MATS.set(key, material);
     if (!SPECIES_MATS.has(currentCls)) SPECIES_MATS.set(currentCls, []);
     SPECIES_MATS.get(currentCls).push({
@@ -70,17 +157,40 @@ function mat(color, opts = {}) {
         transparent: material.transparent,
         opacity: material.opacity,
         depthWrite: material.depthWrite,
+        emissiveIntensity: material.emissiveIntensity,
       },
     });
+    // Fix round 1: a material registered mid-night (e.g. a species first
+    // spawning after nightfall) previously stayed at its un-glowed base
+    // intensity until the next 30s setNightGlow tick — apply the currently
+    // active glow immediately so it's never a beat behind.
+    if (lastNightGlow) material.emissiveIntensity *= 1 + lastNightGlow * 1.2;
+    // Exactly parallel to the night-glow line above, and for the same
+    // reason: a class first seen DURING an active solo/hover (a species
+    // that only starts up while the reef is already filtered) registered
+    // its materials at full vividness, so the one class that should have
+    // been ghosted rendered bright — with its accessories invisible, since
+    // fish.js hides those off isGhosted, which was already correct.
+    if (activeSpotlight && !activeSpotlight.has(currentCls)) {
+      material.transparent = true;
+      material.opacity = 0.08;
+      material.depthWrite = false;
+    }
   }
   return MATS.get(key);
 }
+
+// activeSpotlight (declared at the top of this file, so mat() can read it)
+// is also what lets fish.js ask "is my species ghosted right now?" for the
+// accessory meshes, which deliberately don't register in SPECIES_MATS (see
+// accessories.js) and so need their own visibility toggle — see isGhosted.
 
 /**
  * Spotlight: pass a Set of class ids to keep vivid (everything else fades
  * to a ghost), or null to restore the whole reef.
  */
 export function setSpotlight(active) {
+  activeSpotlight = active;
   for (const [cls, entries] of SPECIES_MATS) {
     const on = !active || active.has(cls);
     for (const { material, base } of entries) {
@@ -89,6 +199,30 @@ export function setSpotlight(active) {
       material.depthWrite = on ? base.depthWrite : false;
     }
   }
+}
+
+// Day/night cycle (daynight.js): bioluminescence at night. Every species
+// material already carries an emissiveIntensity (0 for species with no
+// `emissive` color set, so this is a no-op tint for those) — scaling it
+// from its registered base multiplies only the glow, leaving setSpotlight's
+// opacity/transparent/depthWrite ghosting (an orthogonal set of properties
+// on the same materials) untouched.
+export function setNightGlow(k) {
+  lastNightGlow = k;
+  for (const entries of SPECIES_MATS.values()) {
+    for (const { material, base } of entries) {
+      material.emissiveIntensity = base.emissiveIntensity * (1 + k * 1.2);
+    }
+  }
+}
+
+// Service accessories stay opaque by construction (their own materials
+// never join SPECIES_MATS), so without this a ghosted body would leave its
+// headphones/glasses/etc. fully visible and floating — worse than just
+// hiding them along with the rest of the creature. fish.js uses this to
+// toggle accessory mesh visibility in step with the body's ghost state.
+export function isGhosted(cls) {
+  return activeSpotlight != null && !activeSpotlight.has(cls);
 }
 
 function m(kind, color, { p = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1], o = {} } = {}) {
@@ -110,11 +244,17 @@ const RZ = Math.PI / 2; // cones point +Y by default; rotate to point along X
 
 function tang(c) {
   const g = new THREE.Group();
-  g.add(m('sphere', c, { s: [1.05, 0.78, 0.3] }));
-  const tail = m('cone', 0xffd23f, { p: [-1.15, 0, 0], r: [0, 0, -RZ], s: [0.38, 0.55, 0.14] });
+  // Fix round 1: laterally compressed, tall disc body — the surgeonfish
+  // silhouette — plus a full-length dorsal ridge and matching anal fin
+  // below, so it stops sharing mackerel's torpedo blob at a glance.
+  // (Fix round 1, take 2: x===y first pass was a circle, not an oval —
+  // y now clearly exceeds x for a real tall-disc read.)
+  g.add(m('sphere', c, { s: [0.8, 1.05, 0.2] }));
+  const tail = m('cone', 0xffd23f, { p: [-0.95, 0, 0], r: [0, 0, -RZ], s: [0.34, 0.5, 0.13] });
   g.add(tail);
-  g.add(m('cone', c, { p: [0.1, 0.78, 0], r: [0, 0, -0.5], s: [0.3, 0.45, 0.08] }));
-  eyes(g, 0.72, 0.18, 0.26);
+  g.add(m('box', c, { p: [0, 1.0, 0], s: [1.05, 0.14, 0.05] }));
+  g.add(m('box', c, { p: [0, -1.0, 0], s: [0.85, 0.12, 0.05] }));
+  eyes(g, 0.58, 0.25, 0.17);
   g.userData.anim = { style: 'wiggle', tail };
   return g;
 }
@@ -142,9 +282,9 @@ function tetra(c) {
 
 function jellyfish(c) {
   const g = new THREE.Group();
-  const dome = m('dome', c, { s: [0.8, 0.7, 0.8], o: { transparent: true, opacity: 0.5, emissive: c, emissiveIntensity: 0.5, side: THREE.DoubleSide } });
+  const dome = m('dome', c, { s: [0.8, 0.7, 0.8], o: { transparent: true, opacity: 0.5, emissive: c, emissiveIntensity: 0.5, side: THREE.DoubleSide, jellyGlow: true } });
   g.add(dome);
-  g.add(m('sphere', c, { p: [0, 0.18, 0], s: [0.3, 0.22, 0.3], o: { transparent: true, opacity: 0.85, emissive: c, emissiveIntensity: 0.9 } }));
+  g.add(m('sphere', c, { p: [0, 0.18, 0], s: [0.3, 0.22, 0.3], o: { transparent: true, opacity: 0.85, emissive: c, emissiveIntensity: 0.9, jellyGlow: true } }));
   const tentacles = [];
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
@@ -210,16 +350,70 @@ function manta(c) {
   return g;
 }
 
+// Sea turtles earn a hex-scute shell pattern — the flat blob-with-slabs
+// build (fix round 1) read as no species at all without one.
+let shellTex = null;
+function shellTexture() {
+  if (shellTex) return shellTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#6f8f52';
+  ctx.fillRect(0, 0, 128, 128);
+  const hexR = 12;
+  ctx.fillStyle = 'rgba(150, 182, 108, 0.6)';
+  ctx.strokeStyle = 'rgba(38, 56, 26, 0.55)';
+  ctx.lineWidth = 1.5;
+  for (let row = -1; row < 8; row++) {
+    for (let col = -1; col < 8; col++) {
+      const x = col * hexR * 1.75;
+      const y = row * hexR * 1.6 + (col % 2 ? hexR * 0.8 : 0);
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i + Math.PI / 6;
+        const px = x + Math.cos(a) * hexR * 0.85;
+        const py = y + Math.sin(a) * hexR * 0.85;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  shellTex = new THREE.CanvasTexture(c);
+  shellTex.wrapS = shellTex.wrapT = THREE.RepeatWrapping;
+  shellTex.repeat.set(2, 2);
+  return shellTex;
+}
+
 function turtle(c) {
   const g = new THREE.Group();
-  g.add(m('sphere', c, { s: [0.85, 0.42, 0.7] }));
+  g.add(m('sphere', c, { s: [0.85, 0.42, 0.7], o: { map: shellTexture(), mapName: 'shell' } }));
   g.add(m('sphere', 0xd9c79a, { p: [0, -0.18, 0], s: [0.78, 0.2, 0.62] }));
-  g.add(m('sphere', 0x9fb86e, { p: [0.95, -0.05, 0], s: [0.24, 0.2, 0.2] }));
+  // Real head on a short neck, instead of a bare sphere trailing off the
+  // shell with no connective tissue.
+  g.add(m('capsule', 0x9fb86e, { p: [0.82, 0.0, 0], r: [0, 0, RZ], s: [0.13, 0.28, 0.13] }));
+  g.add(m('sphere', 0x9fb86e, { p: [1.08, 0.02, 0], s: [0.22, 0.17, 0.18] }));
+  eyes(g, 1.2, 0.08, 0.1, 0.035);
+  // Front flippers: tapered cones (wide at the shoulder, swept back and
+  // out), noticeably larger than the rear pair — a real sea turtle's front
+  // flippers are the primary paddle, rear ones trail as rudders.
   const flippers = [];
-  for (const [x, z] of [[0.45, 0.62], [0.45, -0.62], [-0.5, 0.55], [-0.5, -0.55]]) {
-    const f = m('box', 0x9fb86e, { p: [x, -0.12, z], r: [0, z > 0 ? 0.5 : -0.5, 0.15], s: [0.5, 0.07, 0.26] });
-    flippers.push(f);
-    g.add(f);
+  for (const z of [1, -1]) {
+    const front = m('cone', 0x9fb86e, {
+      p: [0.35, -0.08, z * 0.68],
+      r: [z * RZ, 0, z * -0.6],
+      s: [0.34, 0.85, 0.11],
+    });
+    flippers.push(front);
+    g.add(front);
+    const rear = m('cone', 0x9fb86e, {
+      p: [-0.55, -0.1, z * 0.5],
+      r: [z * RZ, 0, z * -0.9],
+      s: [0.22, 0.5, 0.09],
+    });
+    flippers.push(rear);
+    g.add(rear);
   }
   g.userData.anim = { style: 'paddle', flippers };
   return g;
@@ -246,11 +440,19 @@ function octopus(c) {
 
 function mackerel(c) {
   const g = new THREE.Group();
-  g.add(m('capsule', c, { r: [0, 0, RZ], s: [0.3, 0.5, 0.22] }));
-  g.add(m('box', 0x4a6e8a, { p: [0, 0.18, 0], s: [1.1, 0.1, 0.18] }));
-  const tail = m('cone', c, { p: [-1.0, 0, 0], r: [0, 0, -RZ], s: [0.28, 0.4, 0.1] });
+  // Fix round 1: a stretched sphere tapers to a point at both ends (unlike
+  // the uniform-diameter capsule the tang/tetra still use), reading as a
+  // leaner torpedo body next to the tang's flat disc.
+  g.add(m('sphere', c, { s: [1.25, 0.32, 0.24] }));
+  g.add(m('box', 0x4a6e8a, { p: [0, 0.18, 0], s: [1.55, 0.09, 0.16] }));
+  // Forked tail: two lobes in a V (wrapped in a group so the wiggle anim's
+  // single `a.tail.rotation.y` still drives both lobes as one unit).
+  const tail = new THREE.Group();
+  tail.add(m('cone', c, { p: [0, 0.1, 0], r: [0, 0, -RZ + 0.4], s: [0.16, 0.32, 0.08] }));
+  tail.add(m('cone', c, { p: [0, -0.1, 0], r: [0, 0, -RZ - 0.4], s: [0.16, 0.32, 0.08] }));
+  tail.position.x = -1.15;
   g.add(tail);
-  eyes(g, 0.72, 0.08, 0.2, 0.06);
+  eyes(g, 0.85, 0.08, 0.16, 0.06);
   g.userData.anim = { style: 'wiggle', tail };
   return g;
 }
@@ -277,21 +479,24 @@ function squid(c) {
 }
 
 // Whale sharks earn a procedural spot pattern — their signature.
+// 256px (up from 128) with size-varied spots reads noticeably better at the
+// close-orbit distance a creature this large invites.
 let spotsTex = null;
 function spotsTexture() {
   if (spotsTex) return spotsTex;
   const c = document.createElement('canvas');
-  c.width = c.height = 128;
+  c.width = c.height = 256;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#7e9fb4';
-  ctx.fillRect(0, 0, 128, 128);
+  ctx.fillRect(0, 0, 256, 256);
   ctx.fillStyle = 'rgba(220, 238, 248, 0.8)';
-  for (let row = 0; row < 10; row++) {
-    for (let col = 0; col < 10; col++) {
-      const x = col * 13 + (row % 2 ? 6 : 0) + 3;
-      const y = row * 13 + 5;
+  for (let row = 0; row < 14; row++) {
+    for (let col = 0; col < 14; col++) {
+      const x = col * 18.5 + (row % 2 ? 9 : 0) + 5;
+      const y = row * 18.5 + 8;
+      const size = 2 + Math.random() * 3.2;
       ctx.beginPath();
-      ctx.arc(x, y, 1.5 + ((row * 7 + col * 3) % 3) * 0.5, 0, Math.PI * 2);
+      ctx.arc(x, y, size, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -308,12 +513,39 @@ function whaleShark(c) {
     o: { map: spotsTexture(), mapName: 'spots' },
   }));
   g.add(m('capsule', 0xcfe8f5, { p: [0, -0.5, 0], r: [0, 0, RZ], s: [0.85, 1.45, 0.6] }));
+  // Head: fix round 1 — the original tall, narrow head-widen capsule read
+  // as a bolted-on horn once the mouth/eyes sat on it. A whale shark's real
+  // signature is a flat, wide, blunt head with a near-full-width terminal
+  // mouth, so the head is flattened vertically and widened laterally
+  // (rather than made taller) to sit flush with the body's own silhouette.
+  g.add(m('capsule', 0xa8c4d6, { p: [1.5, -0.08, 0], r: [0, 0, RZ], s: [0.55, 0.55, 1.25] }));
   const tail = m('cone', c, { p: [-2.15, 0.2, 0], r: [0, 0, -RZ], s: [0.16, 0.9, 1.1] });
   g.add(tail);
+  // Vertical tail fluke: two lobes at the tip instead of one symmetric cone
+  // — the upper lobe reads bigger, matching a real shark's heterocercal tail.
+  g.add(m('cone', c, { p: [-2.85, 0.55, 0], r: [0, 0, -1.9], s: [0.12, 0.55, 0.35] }));
+  g.add(m('cone', c, { p: [-2.85, -0.15, 0], r: [0, 0, -1.2], s: [0.12, 0.42, 0.28] }));
   g.add(m('cone', c, { p: [-0.2, 1.0, 0], r: [0, 0, -0.4], s: [0.5, 0.8, 0.12] }));
   g.add(m('cone', c, { p: [0.4, -0.5, 0.9], r: [1.3, 0, -0.6], s: [0.5, 0.7, 0.1] }));
   g.add(m('cone', c, { p: [0.4, -0.5, -0.9], r: [-1.3, 0, -0.6], s: [0.5, 0.7, 0.1] }));
-  eyes(g, 1.55, 0.1, 0.55, 0.08);
+  // Mouth: wide and terminal, spanning nearly the full flattened head width
+  // (head radius z=1.25 -> full width 2.5; fix round 1 take 2 widened the
+  // mouth from 1.05 to 2.05, ~82% of that width, since the first pass was
+  // still under half the head width and read as a slit, not a mouth).
+  g.add(m('box', 0x162229, { p: [2.02, -0.32, 0], s: [0.12, 0.1, 2.05] }));
+  // Gill slits: three per side, just behind the head.
+  for (const side of [1, -1]) {
+    for (let i = 0; i < 3; i++) {
+      g.add(m('box', 0x33454f, {
+        p: [0.95 - i * 0.19, 0.02, side * 0.92],
+        r: [0, 0, side * 0.12],
+        s: [0.05, 0.42, 0.045],
+      }));
+    }
+  }
+  // Eyes: small, set low and wide near the mouth corners rather than high
+  // and centered — pushed further out to sit at the now-wider mouth's edge.
+  eyes(g, 1.72, -0.12, 1.08, 0.055);
   g.userData.anim = { style: 'wiggle', tail, rate: 0.45 };
   return g;
 }
@@ -330,10 +562,10 @@ function coral(c) {
       p: [Math.cos(a) * 0.28, h / 2, Math.sin(a) * 0.28],
       r: [Math.sin(a) * lean, 0, -Math.cos(a) * lean],
       s: [0.1 + Math.random() * 0.06, h, 0.1 + Math.random() * 0.06],
-      o: { emissive: c, emissiveIntensity: 0.18 },
+      o: { emissive: c, emissiveIntensity: 0.18, flat: true },
     }));
   }
-  g.add(m('sphere', 0xffc9a3, { p: [0, 0.16, 0], s: [0.34, 0.2, 0.34] }));
+  g.add(m('sphere', 0xffc9a3, { p: [0, 0.16, 0], s: [0.34, 0.2, 0.34], o: { flat: true } }));
   g.userData.anim = { style: 'coral' };
   return g;
 }
@@ -369,7 +601,7 @@ export const SPECIES = {
   mail:     { css: '#8e9bff', hex: 0x8e9bff, creature: 'Manta ray',  label: 'Mail',            depth: [1, 8],    scale: 1.1,  speed: 2.4, build: manta },
   ntp:      { css: '#b5e48c', hex: 0xb5e48c, creature: 'Sea turtle', label: 'NTP',             depth: [-6, 0],   scale: 1.0,  speed: 1.1, build: turtle },
   vpn:      { css: '#c77dff', hex: 0xc77dff, creature: 'Octopus',    label: 'VPN · Tunnel',    depth: [-10, -5], scale: 1.0,  speed: 1.0, build: octopus },
-  icmp:     { css: '#ffe066', hex: 0xffe066, creature: 'Pufferfish', label: 'ICMP',            depth: [-4, 2],   scale: 0.9,  speed: 1.8, build: pufferfish },
+  icmp:     { css: '#ffe066', hex: 0xffe066, creature: 'Pufferfish', label: 'ICMP · ping',     depth: [-4, 2],   scale: 1.3,  speed: 2.6, build: pufferfish },
   bigflow:  { css: '#e8f4ff', hex: 0xbcd9ea, creature: 'Whale shark', label: 'Heavy transfer', depth: [-2, 5],   scale: 1.6,  speed: 1.6, build: whaleShark },
   tcpOther: { css: '#9fb3c8', hex: 0x9fb3c8, creature: 'Mackerel',   label: 'Other TCP',       depth: [-3, 5],   scale: 0.85, speed: 3.0, build: mackerel },
   udpOther: { css: '#ff6b9d', hex: 0xff6b9d, creature: 'Squid',      label: 'Other UDP',       depth: [-6, 3],   scale: 0.9,  speed: 2.6, build: squid },
