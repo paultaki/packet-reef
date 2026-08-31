@@ -29,6 +29,7 @@ export function createHud() {
     conns: document.getElementById('conns'),
     topList: document.getElementById('top-list'),
     tide: document.getElementById('tide'),
+    tideLive: document.getElementById('tide-live'),
   };
 
   // ---- tweened numbers: rates glide between samples ----
@@ -189,8 +190,33 @@ export function createHud() {
     return Math.max(1, Math.min(tide.length, TIDE_SAMPLES) - 1);
   }
 
+  // ---- tide-live button: "● live" (disabled) vs "◀ back to live" ----
+  //
+  // Rewound whenever the reef is paused OR a playhead is parked mid-scrub —
+  // covers spacebar pause (no scrub), drag-pause, and everything in
+  // between. Called from drawTide() (every push + every scrub move, so the
+  // seconds-ago count tracks a parked playhead sliding as pushTide() ages
+  // it) and from setPaused() (the spacebar path, which doesn't touch
+  // scrubIndex at all).
+  function updateTideLive() {
+    if (!el.tideLive) return;
+    const scrubbed = scrubIndex != null;
+    const rewound = paused || scrubbed;
+    el.tideLive.disabled = !rewound;
+    el.tideLive.replaceChildren();
+    if (!rewound) {
+      el.tideLive.append(node('span', 'tide-live-dot', '●'), document.createTextNode(' live'));
+      return;
+    }
+    const label = scrubbed
+      ? `◀ ${Math.max(0, tide.length - 1 - scrubIndex)}s ago — back to live`
+      : '◀ back to live';
+    el.tideLive.append(document.createTextNode(label));
+  }
+
   function drawTide() {
     if (!el.tide) return;
+    updateTideLive();
     const ctx = el.tide.getContext('2d');
     const { width: w, height: h } = el.tide;
     ctx.clearRect(0, 0, w, h);
@@ -328,14 +354,26 @@ export function createHud() {
     el.tide.addEventListener('pointercancel', handleScrubEnd);
   }
 
+  // Click resumes live via the exact same path a drag-release at the live
+  // edge uses (handleScrubEnd above) — no separate resume contract for
+  // app.js to wire up.
+  el.tideLive?.addEventListener('click', () => {
+    scrubIndex = null;
+    drawTide();
+    scrubCb?.(null);
+  });
+  updateTideLive();
+
   return {
     pushTide,
     updateStats,
     setStatus,
     setPerf(level) { perfLevel = level; renderStatus(); },
     // Extends the status chip with '· paused' while the reef is frozen or
-    // the user is scrubbing the tide chart.
-    setPaused(isPaused) { paused = isPaused; renderStatus(); },
+    // the user is scrubbing the tide chart. Also drives the tide-live
+    // button's rewound state for the one path that doesn't touch
+    // scrubIndex at all: a spacebar pause/resume with no drag involved.
+    setPaused(isPaused) { paused = isPaused; renderStatus(); updateTideLive(); },
     // Register a callback fired with a tide-chart index while dragging, or
     // null when the drag releases at the live edge (resume). app.js applies
     // timeline.at(i) to the reef + hud on every call and auto-pauses.

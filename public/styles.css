@@ -190,7 +190,16 @@ html, body {
 /* totals */
 .hud--totals {
   left: 18px; bottom: 18px;
-  display: flex; align-items: baseline; gap: 18px;
+  display: flex; flex-direction: column; align-items: stretch;
+  /* Fixed width, not content-driven. Root cause of the scrub-drag resize
+     glitch: rate/conns text lengths change every tick, and an auto width
+     let those reflows ripple into #tide's own width:100% — mid-drag the
+     canvas visibly grew/shrank under the pointer while indexFromEvent()
+     re-read a moving bounding rect. Pin the box to the canvas's own pixel
+     width (248 — so canvas CSS px maps 1:1 to its drawing buffer, no
+     scaling blur) plus the card's own padding and border, and content
+     changes can no longer move it. */
+  width: calc(248px + (var(--pad) * 2) + 2px);
   font-variant-numeric: tabular-nums;
 }
 .rate { display: flex; align-items: baseline; gap: 7px; }
@@ -246,6 +255,38 @@ html, body {
   padding-top: 6px;
 }
 .totals-row { display: flex; align-items: baseline; gap: 18px; }
+
+/* tide header row: static "what am I looking at" label + live/rewind state.
+   Single line, no wrap — the seconds-ago count inside #tide-live changes
+   digit count every tick while scrubbed, and letting that push the row
+   height would reopen the same resize glitch #tide's fixed width fixes.
+   The label (decorative) ellipsis-truncates under pressure; the button
+   (the part that actually matters) never does. */
+.tide-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+.tide-label {
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+#tide-live {
+  flex: none;
+  background: none; border: none; padding: 0; margin: 0;
+  font-family: var(--font-ui);
+  font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+#tide-live:disabled { color: var(--ink-faint); cursor: default; }
+#tide-live:not(:disabled) { color: oklch(83% 0.11 200); cursor: pointer; }
+#tide-live:not(:disabled):hover { color: var(--ink); }
+/* Same green as the status pill's live dot (.dot[data-state='live']). */
+.tide-live-dot { color: oklch(80% 0.19 155); }
 
 /* inspector card */
 .hud--inspector {
@@ -418,16 +459,32 @@ kbd {
   color: var(--ink-dim);
 }
 
-/* hint footer */
+/* hint footer: bottom:4px, not 18px — the corner HUD cards (totals,
+   top-talkers) sit at bottom:18px, so 0-18px is the free strip. padding:0
+   overrides the .hud base rule's card padding, which otherwise pads this
+   text-only footer tall enough to reach back into that strip. */
 .hud--hint {
-  bottom: 18px; left: 50%; transform: translateX(-50%);
+  bottom: 4px; left: 50%; transform: translateX(-50%);
   background: none; border: none; box-shadow: none;
   backdrop-filter: none; -webkit-backdrop-filter: none;
-  font-size: 11.5px;
+  padding: 0;
+  font-size: 12px;
+  /* at bottom:4px, height:14px keeps the box inside the 0-18px free strip
+     below the corner cards. line-height alone isn't enough: the <kbd> tags
+     carry their own border+padding, which grows the line past line-height,
+     so the explicit height (+ overflow:hidden below) hard-caps it. */
+  line-height: 14px;
+  height: 14px;
   letter-spacing: 0.05em;
-  color: var(--ink-faint);
+  color: var(--ink-dim);
   text-shadow: 0 1px 8px oklch(10% 0.03 240 / 0.8);
   white-space: nowrap;
+  /* Safety net, not the goal — the copy is meant to fit in full at 1280px.
+     If a narrower window ever can't fit it, truncate rather than crop the
+     card ends off-screen the way the old un-bounded footer did. */
+  max-width: calc(100vw - 24px);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .hud--hint .dir { color: var(--ink-dim); }
 
@@ -467,8 +524,14 @@ body.touring #hover-chip { display: none; }
   .hud--legend li { padding: 4px 2px; font-size: 11.5px; }
   .hud--totals {
     left: 12px; right: 12px; bottom: 12px;
+    /* Base rule pins width to the (hidden, on phone) canvas — revert to the
+       row layout stretching edge to edge between left/right, same as
+       before the fixed-width fix. */
+    width: auto;
+    flex-direction: row; align-items: baseline;
     justify-content: space-between;
   }
+  .tide-head { display: none; }
   #tide { display: none; }
   .hud--inspector {
     top: auto; bottom: 86px; left: 12px; right: 12px;

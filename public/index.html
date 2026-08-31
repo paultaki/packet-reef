@@ -48,6 +48,10 @@
       <div class="rate rate--up" title="upload"><i>▲</i><b id="rate-out">0 b/s</b></div>
       <div class="conns"><b id="conns">0</b> connections</div>
     </div>
+    <div class="tide-head">
+      <span class="tide-label">last 2 min · drag to rewind</span>
+      <button id="tide-live" type="button" disabled></button>
+    </div>
     <canvas id="tide" width="248" height="36" title="last 2 minutes, by traffic type"></canvas>
   </aside>
 
@@ -81,10 +85,9 @@
   </aside>
 
   <footer class="hud hud--hint">
-    every creature is a real connection · size = live throughput ·
-    swims <span class="dir">→</span> downloading, <span class="dir">←</span> uploading ·
-    click a creature to identify it · <kbd>H</kbd> hides the HUD · <kbd>C</kbd> cinema tour ·
-    <kbd>space</kbd> pause · <kbd>P</kbd> save a photo card · drag the tide to rewind ·
+    swims <span class="dir">→</span> downloading · <span class="dir">←</span> uploading ·
+    click a fish to identify it · <kbd>H</kbd> hide HUD · <kbd>C</kbd> cinema tour ·
+    <kbd>space</kbd> pause · <kbd>P</kbd> save photo ·
     <code>ping</code> anything to summon the pufferfish
   </footer>
 
