@@ -1,14 +1,19 @@
 /* Packet Reef — deep-lagoon dusk HUD */
 
+/* One VARIABLE font file (wght axis 300-700), declared as a weight RANGE.
+   Fix: this shipped as two byte-identical copies of the same variable font,
+   each pinned to a single font-weight descriptor — which doesn't activate
+   the axis, so the browser rendered every weight at the file's default
+   instance (Light 300) and bold was indistinguishable from body text.
+   `font-weight: 300 700` tells the browser the axis range this file covers;
+   the woff2-variations format hint is for older engines, with a plain woff2
+   fallback for anything that doesn't recognize it (current Safari, Chrome,
+   and Firefox all take the first entry). */
 @font-face {
   font-family: 'Space Grotesk';
-  src: url('/fonts/space-grotesk-500.woff2') format('woff2');
-  font-weight: 500; font-display: swap;
-}
-@font-face {
-  font-family: 'Space Grotesk';
-  src: url('/fonts/space-grotesk-700.woff2') format('woff2');
-  font-weight: 700; font-display: swap;
+  src: url('/fonts/space-grotesk.woff2') format('woff2-variations'),
+       url('/fonts/space-grotesk.woff2') format('woff2');
+  font-weight: 300 700; font-display: swap;
 }
 
 :root {
@@ -431,6 +436,11 @@ kbd {
    instead of letting the two overlap, and let it fade back in on handback
    (body.touring is added in tour.js's start() and removed in finish()). */
 body.touring .hud--hint { opacity: 0; pointer-events: none; transition: opacity 0.4s ease; }
+/* The hover chip is fixed-positioned and follows the cursor, so during the
+   guided dive it pops straight over the tour caption. Hide it outright for
+   the tour's ~20 s (same idea as the photo/cinema hides above, but the chip
+   is `hidden`-toggled from JS, so display wins over an opacity rule here). */
+body.touring #hover-chip { display: none; }
 
 .noscript {
   position: fixed; inset: 40% 0 auto; text-align: center;
