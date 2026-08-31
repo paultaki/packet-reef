@@ -62,7 +62,13 @@ function downloadBlob(blob, filename) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  // Fix round 1: revoking synchronously right after click() raced the
+  // browser's own (async) handoff of the blob: URL to its download
+  // machinery — reviewer reproduced a deterministic A/B (sync revoke →
+  // net::ERR_FILE_NOT_FOUND / silently-empty download; a few seconds
+  // deferred → clean every time) and saw it fire once against this real
+  // path. Deferring the revoke well past that handoff window fixes it.
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 // capturePhoto({ renderer, pipeline, snapshot }) -> Promise<boolean>

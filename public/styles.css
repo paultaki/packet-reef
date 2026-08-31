@@ -121,19 +121,26 @@ html, body {
 #sound-toggle[data-on='true'] { filter: none; }
 #daynight-toggle[data-override]:not([data-override='']) { filter: none; }
 
-/* shutter flash (P / 📷): a 120ms white pulse standing in for a physical
-   shutter. Opacity-only so it stays compositor-friendly; skipped entirely
-   under reduced motion (app.js never adds the class in that case) with a
-   CSS backstop below in case that guard is ever bypassed. */
+/* shutter flash (P / 📷): a white pulse standing in for a physical shutter.
+   Fix round 1: a single shared transition made both directions fade at the
+   same 90ms, which read as a soft double-pulse rather than a flash. Real
+   camera shutters pop instantly and fade — so the .flash rule turns its
+   own transition off (an instant jump to full opacity the moment the class
+   lands), and only the base rule carries a transition, which is what
+   governs the *removal* of .flash 120ms later (app.js's setTimeout),
+   giving a ~200ms fade-out back to invisible. Opacity-only so it stays
+   compositor-friendly; skipped entirely under reduced motion (app.js never
+   adds the class in that case) with a CSS backstop below in case that
+   guard is ever bypassed. */
 #shutter-flash {
   position: fixed; inset: 0;
   z-index: 20;
   background: #fff;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 90ms ease-out;
+  transition: opacity 200ms ease-out;
 }
-#shutter-flash.flash { opacity: 0.85; }
+#shutter-flash.flash { opacity: 0.85; transition: none; }
 
 /* legend */
 .hud--legend {
