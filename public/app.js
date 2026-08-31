@@ -176,6 +176,11 @@ let lastInteraction = 0;
 controls.addEventListener('start', () => { lastInteraction = performance.now(); });
 
 let lastSnapshot = null;
+// What the SCENE is actually showing right now. Identical to lastSnapshot
+// while live, but they diverge the moment the visitor pauses or scrubs —
+// and anything describing the pixels (the photo caption) has to follow the
+// pixels, not the wire.
+let displayedSnapshot = null;
 
 // ---- pause + 2-minute rewind ----
 //
@@ -190,9 +195,27 @@ let paused = false;
 
 // Applies one snapshot (live or replayed) to the reef + HUD stats.
 function applySnapshotToScene(snap) {
+  displayedSnapshot = snap;
   reef.applySnapshot(snap);
   reef.applyListeners(snap.listeners);
   hud.updateStats(snap);
+
+  // Star of the show: spotlight the single heaviest bigflow, tracking it as
+  // it swims. Only one at a time — clear when nothing currently qualifies
+  // (demoted, or no whale at all in this snapshot). Lives here, not on the
+  // live path, because a scrub swaps the whole population out from under
+  // the cone: picking the target from the snapshot the scene is actually
+  // showing is the only way the cone can't end up chasing a creature that
+  // was disposed two rewinds ago.
+  let heaviest = null;
+  for (const flow of snap.flows) {
+    if (flow.cls !== 'bigflow') continue;
+    const bps = flow.inBps + flow.outBps;
+    if (!heaviest || bps > heaviest.bps) heaviest = { id: flow.id, bps };
+  }
+  const heaviestCreature = heaviest && reef.creatures.get(heaviest.id);
+  if (heaviestCreature) fx.spotlight(heaviestCreature.group);
+  else fx.clearSpotlight();
 }
 
 function setPaused(next) {
@@ -230,7 +253,10 @@ const shutterFlash = document.getElementById('shutter-flash');
 const photoBtn = document.getElementById('photo-toggle');
 
 async function takePhoto() {
-  const saved = await capturePhoto({ renderer, pipeline, snapshot: lastSnapshot });
+  // displayedSnapshot, not lastSnapshot: while paused or rewound the frame
+  // shows an older moment, and a caption reading off live totals would
+  // caption a picture that isn't there.
+  const saved = await capturePhoto({ renderer, pipeline, snapshot: displayedSnapshot });
   if (!saved) return;
   // audio.ping() already no-ops when sound is off (audio.js gates play()
   // on its own `on` flag), so no isOn() check needed here.
@@ -315,19 +341,6 @@ events.addEventListener('sample', (e) => {
   }
   knownPings = pings;
 
-  // Star of the show: spotlight the single heaviest bigflow, tracking it
-  // as it swims. Only one at a time — clear when nothing currently
-  // qualifies (demoted, or no whale at all this sample).
-  let heaviest = null;
-  for (const flow of lastSnapshot.flows) {
-    if (flow.cls !== 'bigflow') continue;
-    const bps = flow.inBps + flow.outBps;
-    if (!heaviest || bps > heaviest.bps) heaviest = { id: flow.id, bps };
-  }
-  const heaviestCreature = heaviest && reef.creatures.get(heaviest.id);
-  if (heaviestCreature) fx.spotlight(heaviestCreature.group);
-  else fx.clearSpotlight();
-
   interact.onSample();
 });
 events.addEventListener('status', (e) => hud.setStatus(JSON.parse(e.data)));
@@ -398,16 +411,16 @@ function frame() {
   // cinema's 90 s idle screensaver from ever firing mid-tour (the tour
   // itself generates no pointer/keyboard activity for cinema to see), and
   // it's a strictly stronger guarantee than relying on tour duration
-  // (~20 s) staying under cinema's idle threshold. Belt-and-suspenders: if
-  // cinema somehow ends up driving anyway (e.g. its own 'c' keydown
-  // handler won a race before tour.js's capture-phase listener could stop
-  // it — see tour.js), stop it immediately rather than let two systems
-  // fight over the camera.
-  if (tour.isDriving()) {
-    if (cinema.isDriving()) cinema.stop();
-  } else {
-    cinema.update(dt);
-  }
+  // (~20 s) staying under cinema's idle threshold. It also closes the only
+  // other door into cinema mid-tour: the 'c' key can't reach cinema's
+  // bubble-phase keydown handler, because tour.js's capture-phase listener
+  // on window always runs first and stops propagation. Nothing else starts
+  // cinema, so there is no third path to defend against here — and an
+  // earlier defensive cinema.stop() in this branch was actively harmful,
+  // since stop() only moves cinema into its 'exiting' glide and the
+  // update() that would finish that glide is exactly what this branch is
+  // freezing.
+  if (!tour.isDriving()) cinema.update(dt);
   if (!cinema.isDriving() && !tour.isDriving()) {
     // Gentle cinematic sway when the user isn't driving the camera.
     if (!reduced.matches && !interact.isFollowing() && performance.now() - lastInteraction > 4000) {

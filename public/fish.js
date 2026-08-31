@@ -305,7 +305,8 @@ class Creature {
 
   // Boids: blend the truthful direction bias (download/upload) with
   // alignment + separation from same-species flockmates so schools turn
-  // together instead of merely clumping.
+  // together instead of merely clumping. O(n²) per class by design — `mates`
+  // is one species' roster and the whole reef is bounded by CAP (150).
   flockYaw(t, mates) {
     const g = this.group;
     const meander = this.wanderBase + Math.sin(t * 0.1 + this.phase) * 1.5;
@@ -338,7 +339,12 @@ class Creature {
     const g = this.group;
 
     if (this.dying) {
-      const s = g.scale.x * (1 - dt * 3.2);
+      // The fade-out rate rides `motion` like every other animation here:
+      // while paused (motion 0.05) a dying creature effectively holds
+      // instead of vanishing, so scrubbing back through the moment a flow
+      // closed shows the fish still there rather than an empty tank that
+      // quietly emptied itself under a frozen scene.
+      const s = g.scale.x * (1 - dt * 3.2 * motion);
       g.scale.setScalar(s);
       if (s < 0.02) this.dead = true;
       return;
@@ -550,20 +556,37 @@ export class Reef {
 
   applySnapshot(snap) {
     const present = new Set();
+    // CAP budgets creatures that are actually swimming. Dying bodies — and
+    // the ':old' rekeyed leftovers from a class swap — are already on their
+    // way out, so counting them against the cap blocks spawns that should
+    // succeed. That bit hardest on a hard rewind: scrubbing back to a busy
+    // 150-flow snapshot found the map "full" of fading corpses and
+    // repopulated the tank with nothing at all.
+    let alive = 0;
+    for (const c of this.creatures.values()) if (!c.dying) alive++;
+
     for (const flow of snap.flows) {
       present.add(flow.id);
       const existing = this.creatures.get(flow.id);
-      if (existing && !existing.dying && existing.cls !== flow.cls) {
+      if (existing && existing.cls !== flow.cls) {
         // Class changed (whale-shark promotion/demotion): swap the body.
+        // This also runs for a DYING creature whose flow reappears under a
+        // new class (rewind past its dropout, then forward again).
+        // updateFromFlow's revive path can only bring a fish back as its
+        // original species, so reviving in place there would leave, e.g.,
+        // an HTTPS reef tang carrying whale-shark stats and no name tag.
+        if (!existing.dying) alive--;
         existing.die();
         this.creatures.set(flow.id + ':old' + Math.random(), existing);
         this.creatures.delete(flow.id);
       }
       const current = this.creatures.get(flow.id);
       if (current) {
+        if (current.dying) alive++; // updateFromFlow revives it on the next line
         current.updateFromFlow(flow);
-      } else if (this.creatures.size < CAP) {
+      } else if (alive < CAP) {
         this.creatures.set(flow.id, new Creature(flow, this.scene, this.fx));
+        alive++;
       }
     }
     for (const [id, c] of this.creatures) {
@@ -640,6 +663,13 @@ export class Reef {
     }
     for (const [key, coral] of this.corals) {
       if (!present.has(key)) {
+        // Mark it dead before detaching: the inspector's camera-follow
+        // lerps toward `selected.group.position` every frame and only
+        // releases on `selected.dead`, so a selected coral that vanishes
+        // (a rewind to before its listener existed, a server shutting down)
+        // would otherwise leave the camera tracking a detached group
+        // forever.
+        coral.dead = true;
         this.scene.remove(coral.group);
         this.corals.delete(key);
       }

@@ -164,8 +164,14 @@ export function createFx(scene) {
     g.age = 0;
     g.baseX = pos.x; g.baseY = pos.y; g.baseZ = pos.z;
     g.swayPhase = Math.random() * Math.PI * 2;
-    g.sprite.material.map = glyphTexture(char, cssColor);
-    g.sprite.material.needsUpdate = true;
+    // glyphTexture caches by (char, color), so a pooled slot re-emitting the
+    // same glyph gets the identical texture back — only flag needsUpdate
+    // when the map actually changed, since it forces a shader recompile.
+    const tex = glyphTexture(char, cssColor);
+    if (g.sprite.material.map !== tex) {
+      g.sprite.material.map = tex;
+      g.sprite.material.needsUpdate = true;
+    }
     g.sprite.material.opacity = 1;
     g.sprite.position.set(pos.x, pos.y, pos.z);
     g.sprite.visible = true;
@@ -218,6 +224,14 @@ export function createFx(scene) {
   }
 
   function update(dt, camera) {
+    // A rewind can dispose the creature the cone is tracking (fish.js
+    // removes its group from the scene), which would leave the cone lerping
+    // toward a detached group's last position forever. `parent` going null
+    // is the disposal tell; the dying/dead flags catch the beat before it.
+    if (spotTarget) {
+      const tracked = spotTarget.userData.creature;
+      if (!spotTarget.parent || tracked?.dead || tracked?.dying) clearSpotlight();
+    }
     if (spotTarget) {
       const k = Math.min(1, dt * SPOTLIGHT_TRACK_RATE);
       trackX += (spotTarget.position.x - trackX) * k;

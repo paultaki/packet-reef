@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { SPECIES } from './species.js';
-import { formatRate } from './hud.js';
+import { formatRate } from './format.js';
 
 const HOVER_INTERVAL = 0.09;
 const CLOSED_LINGER_MS = 3000;
@@ -70,12 +70,21 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
 
   // Two lines: creature (species), then "proc → remote" with the live
   // rate — built via textContent + '\n', styled with white-space: pre-line.
+  // A resolved PTR record can run far longer than the chip's 240px — the
+  // whale name tag already truncates for the same reason, and the chip
+  // needs it more, since it floats free next to the cursor.
+  const REMOTE_MAX = 48;
+  function shortRemote(remote) {
+    if (!remote) return 'local broadcast';
+    return remote.length > REMOTE_MAX ? `${remote.slice(0, REMOTE_MAX - 1)}…` : remote;
+  }
+
   function chipText(creature) {
     const def = SPECIES[creature.cls] ?? SPECIES.tcpOther;
     const flow = creature.flow ?? {};
     const rate = formatRate((flow.inBps ?? 0) + (flow.outBps ?? 0));
     const line1 = `${def.creature} (${def.label})`;
-    const line2 = `${flow.proc ?? '—'} → ${flow.remote ?? 'local broadcast'} · ${rate}`;
+    const line2 = `${flow.proc ?? '—'} → ${shortRemote(flow.remote)} · ${rate}`;
     return `${line1}\n${line2}`;
   }
 
@@ -175,6 +184,10 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
   // ---- keyboard ----
 
   addEventListener('keydown', (e) => {
+    // Same body guard the Space and P shortcuts use in app.js — a future
+    // text field (or the focused legend rows today) shouldn't have its
+    // keystrokes stolen by a global shortcut.
+    if (e.target !== document.body) return;
     if (e.key === 'Escape') select(null);
     if (e.key === 'h' || e.key === 'H') {
       document.body.classList.toggle('photo');
@@ -186,6 +199,11 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
     clearSelection: () => select(null),
     onSample() {
       if (!selected) return;
+      // A creature can come back from dying (fish.js's revive path: rewind
+      // past a dropout, then catch back up to live). Without clearing the
+      // timestamp, the card would still auto-close three seconds after the
+      // ORIGINAL dropout even though the connection is demonstrably open.
+      if (!selected.dying) closedAt = null;
       if (selected.dying && closedAt == null) closedAt = performance.now();
       if (closedAt && performance.now() - closedAt > CLOSED_LINGER_MS) {
         select(null);
