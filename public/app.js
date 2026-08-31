@@ -57,9 +57,20 @@ pipeline.onLevel((level) => ocean.setQuality(level));
 // Per-flow rate history for the inspector sparkline (last 60 samples).
 const histories = new Map();
 const audio = createAudio();
+
+// Project a creature's group position through the camera to a stereo pan
+// value: ndc.x is [-1, 1] left-to-right across the viewport; 0.8 keeps the
+// extremes short of a full hard-left/hard-right pan.
+const panProjector = new THREE.Vector3();
+function panFor(creature) {
+  if (!creature) return 0;
+  panProjector.copy(creature.group.position).project(camera);
+  return Math.max(-1, Math.min(1, panProjector.x)) * 0.8;
+}
+
 const interact = createInteraction({
   camera, controls, reef, histories, renderer,
-  onSelect: () => audio.ping(),
+  onSelect: (creature) => audio.ping(panFor(creature)),
 });
 
 const soundBtn = document.getElementById('sound-toggle');
@@ -291,13 +302,16 @@ events.addEventListener('sample', (e) => {
 
   const whales = new Set(lastSnapshot.flows.filter((f) => f.cls === 'bigflow').map((f) => f.id));
   for (const id of whales) {
-    if (!knownWhales.has(id)) { audio.whale(); break; }
+    // applySnapshotToScene already ran this tick, so the newly-promoted
+    // flow's creature exists in reef.creatures unless CAP overflow dropped
+    // it — panFor(undefined) falls back to center (pan 0) in that case.
+    if (!knownWhales.has(id)) { audio.whale(panFor(reef.creatures.get(id))); break; }
   }
   knownWhales = whales;
 
   const pings = new Set(lastSnapshot.flows.filter((f) => f.cls === 'icmp').map((f) => f.id));
   for (const id of pings) {
-    if (!knownPings.has(id)) { audio.ping(); break; }
+    if (!knownPings.has(id)) { audio.ping(panFor(reef.creatures.get(id))); break; }
   }
   knownPings = pings;
 

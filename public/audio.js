@@ -39,14 +39,32 @@ export function createAudio() {
     src.start();
   }
 
-  async function play(name, level) {
+  // src -> gain -> [optional lowpass] -> panner -> master. `pan` is
+  // ndc-derived stereo position ([-1, 1], see app.js panFor); the
+  // lowpass sweep is whale-only, giving the call a sense of closing
+  // distance as it announces a new heavy transfer.
+  async function play(name, level, pan = 0) {
     if (!on || !ctx) return;
     const buf = await loadBuffer(name);
     const src = ctx.createBufferSource();
     src.buffer = buf;
     const g = ctx.createGain();
     g.gain.value = level;
-    src.connect(g).connect(master);
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = pan;
+
+    let last = g;
+    if (name === 'whale') {
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(400, ctx.currentTime);
+      filter.frequency.linearRampToValueAtTime(1200, ctx.currentTime + 1.5);
+      last.connect(filter);
+      last = filter;
+    }
+
+    src.connect(g);
+    last.connect(panner).connect(master);
     src.start();
   }
 
@@ -72,12 +90,12 @@ export function createAudio() {
   return {
     isOn: () => on,
     toggle: () => setOn(!on),
-    whale() {
+    whale(pan = 0) {
       const now = performance.now();
       if (now - lastWhale < WHALE_COOLDOWN_MS) return;
       lastWhale = now;
-      play('whale', 0.55);
+      play('whale', 0.55, pan);
     },
-    ping: () => play('ping', 0.3),
+    ping: (pan = 0) => play('ping', 0.3, pan),
   };
 }
