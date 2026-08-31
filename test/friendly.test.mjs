@@ -108,3 +108,15 @@ test('maps system daemons for sharing, messages, and Siri', () => {
   assert.equal(friendlyName('identityservicesd'), 'Apple messages sync');
   assert.equal(friendlyName('assistantd'), 'Siri');
 });
+
+test('resolves truncated Brave and Microsoft Edge helpers', () => {
+  assert.equal(friendlyName('Brave Browser H'), 'Brave Browser');
+  assert.equal(friendlyName('Microsoft Edge H'), 'Microsoft Edge');
+});
+
+test('k-boundary cases for fragment stripping', () => {
+  // 'Search He' is 9 chars, stays passthrough (fragment too weak)
+  assert.equal(friendlyName('Search He'), 'Search He');
+  // 'Search Hel' is 10 chars, strips " Hel" (4-char fragment, at MIN_FRAGMENT_LEN floor)
+  assert.equal(friendlyName('Search Hel'), 'Search');
+});
