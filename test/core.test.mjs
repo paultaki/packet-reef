@@ -234,6 +234,7 @@ test('identifies streaming services from CDN reverse-DNS names', async () => {
   assert.equal(serviceFor('video-edge-83b2c0.sjc01.abs.hls.ttvnw.net'), 'Twitch');
   assert.equal(serviceFor('lhr48s28-in-f14.1e100.net'), 'Google');
   assert.equal(serviceFor('speed.cloudflare.com'), 'Cloudflare speed test');
+  assert.equal(serviceFor('sea1.speedtest.net'), 'Speed test');
   assert.equal(serviceFor('ec2-18-232-19-173.compute-1.amazonaws.com'), 'AWS / CloudFront');
   assert.equal(serviceFor('claudias-mac-studio.tailad45e5.ts.net'), 'Tailscale');
   assert.equal(serviceFor('totally-unknown.example.org'), null);

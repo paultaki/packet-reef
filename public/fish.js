@@ -27,11 +27,17 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const GLYPH_INTERVAL = 2.5; // seconds between accessory particle emits
 const _glyphWorld = new THREE.Vector3(); // scratch, reused across creatures
 
+// Browsers are a vehicle, not the story — when we know the service running
+// inside one, that's what a person recognizes ("YouTube" beats "Google
+// Chrome" as the headline). Everything else keeps proc first, service
+// second, since the app itself usually *is* the story (Slack, Spotify...).
+const SERVICE_FIRST_PROCS = new Set(['Safari', 'Google Chrome']);
+
 // Whale name tag: only bigflow creatures ever call this (see setTag call
 // sites below), so it's free to take a richer signature than the plain
 // single-string tag a smaller fish would need. Larger type + a rounded-pill
-// backdrop keep it readable at cinematic distance; the service segment
-// renders in the species color so "what app, what service" reads at a
+// backdrop keep it readable at cinematic distance; the highlighted segment
+// renders in the species color so the more recognizable half reads at a
 // glance instead of as one flat string.
 function makeTagSprite(proc, service, serviceColor) {
   const canvas = document.createElement('canvas');
@@ -42,13 +48,17 @@ function makeTagSprite(proc, service, serviceColor) {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
 
-  const procText = proc.slice(0, 18);
+  // "YouTube · Google Chrome" beats "Google Chrome · YouTube" — the
+  // service is the story when the process is just the browser it's
+  // running in. Everything else keeps proc first.
+  const serviceLeads = service && SERVICE_FIRST_PROCS.has(proc);
+  const leadText = (serviceLeads ? service : proc).slice(0, 18);
   const sepText = service ? '  ·  ' : '';
-  const serviceText = service ? service.slice(0, 20) : '';
-  const procW = ctx.measureText(procText).width;
+  const trailText = service ? (serviceLeads ? proc : service).slice(0, 20) : '';
+  const leadW = ctx.measureText(leadText).width;
   const sepW = sepText ? ctx.measureText(sepText).width : 0;
-  const serviceW = serviceText ? ctx.measureText(serviceText).width : 0;
-  const totalTextW = procW + sepW + serviceW;
+  const trailW = trailText ? ctx.measureText(trailText).width : 0;
+  const totalTextW = leadW + sepW + trailW;
 
   // Rounded-pill backdrop, sized to the text with breathing room.
   const padX = 30, padY = 14;
@@ -67,19 +77,22 @@ function makeTagSprite(proc, service, serviceColor) {
   ctx.closePath();
   ctx.fill();
 
+  const PLAIN = 'rgba(232, 246, 255, 0.97)';
   let x = (w - totalTextW) / 2;
   const y = h / 2;
   ctx.shadowColor = 'rgba(2, 20, 32, 0.9)';
   ctx.shadowBlur = 10;
-  ctx.fillStyle = 'rgba(232, 246, 255, 0.97)';
-  ctx.fillText(procText, x, y);
-  x += procW;
-  if (serviceText) {
+  // The service segment always gets the species color, whichever position
+  // it's drawn in — proc stays plain white either way.
+  ctx.fillStyle = serviceLeads ? (serviceColor ?? PLAIN) : PLAIN;
+  ctx.fillText(leadText, x, y);
+  x += leadW;
+  if (trailText) {
     ctx.fillStyle = 'rgba(214, 228, 236, 0.85)';
     ctx.fillText(sepText, x, y);
     x += sepW;
-    ctx.fillStyle = serviceColor ?? 'rgba(232, 246, 255, 0.97)';
-    ctx.fillText(serviceText, x, y);
+    ctx.fillStyle = serviceLeads ? PLAIN : (serviceColor ?? PLAIN);
+    ctx.fillText(trailText, x, y);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
