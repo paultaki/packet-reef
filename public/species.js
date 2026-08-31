@@ -244,17 +244,24 @@ const RZ = Math.PI / 2; // cones point +Y by default; rotate to point along X
 
 function tang(c) {
   const g = new THREE.Group();
-  // Fix round 1: laterally compressed, tall disc body — the surgeonfish
-  // silhouette — plus a full-length dorsal ridge and matching anal fin
-  // below, so it stops sharing mackerel's torpedo blob at a glance.
-  // (Fix round 1, take 2: x===y first pass was a circle, not an oval —
-  // y now clearly exceeds x for a real tall-disc read.)
-  g.add(m('sphere', c, { s: [0.8, 1.05, 0.2] }));
-  const tail = m('cone', 0xffd23f, { p: [-0.95, 0, 0], r: [0, 0, -RZ], s: [0.34, 0.5, 0.13] });
+  // Sculpt round 2: round-disc-plus-bars (fix round 1) read as no fish at
+  // all — a surgeonfish is LONGER than tall (~1.6:1), laterally compressed,
+  // with a low dorsal/anal ridge that follows the back's curve rather than
+  // floating over the head as a detached slab. Body is a stretched sphere
+  // longer in x than y for the first time; fins are low swept cones tucked
+  // against the body instead of full-length boxes standing proud of it.
+  g.add(m('sphere', c, { s: [1.1, 0.7, 0.22] }));
+  const tail = m('cone', 0xffd23f, { p: [-1.05, 0, 0], r: [0, 0, -RZ], s: [0.3, 0.42, 0.12] });
   g.add(tail);
-  g.add(m('box', c, { p: [0, 1.0, 0], s: [1.05, 0.14, 0.05] }));
-  g.add(m('box', c, { p: [0, -1.0, 0], s: [0.85, 0.12, 0.05] }));
-  eyes(g, 0.58, 0.25, 0.17);
+  // Dorsal/anal fins: low swept ridges whose BASE sits inside the body
+  // (so they read as attached, not floating) while the apex clears the
+  // body's own top/bottom surface (y ~ +-0.7 at this cross-section) so the
+  // ridge is actually visible in silhouette instead of buried in the oval.
+  g.add(m('cone', c, { p: [-0.1, 0.75, 0], r: [0, 0, 0.5], s: [0.62, 0.5, 0.05] }));
+  g.add(m('cone', c, { p: [-0.1, -0.71, 0], r: [0, 0, -0.5], s: [0.48, 0.38, 0.05] }));
+  // Small pectoral fin, swept back off the flank.
+  g.add(m('cone', c, { p: [0.2, -0.02, 0.2], r: [1.15, 0, -0.55], s: [0.16, 0.3, 0.04] }));
+  eyes(g, 0.75, 0.16, 0.16, 0.065);
   g.userData.anim = { style: 'wiggle', tail };
   return g;
 }
@@ -419,18 +426,61 @@ function turtle(c) {
   return g;
 }
 
+// One curled arm, built as a group of tapered segments so fish.js's tangle
+// anim can sway the whole curl by rotating just the root — see the 'tangle'
+// case in animate(), which only ever touches a.arms[i].rotation.x.
+// The curve is authored in the root's own local frame (localX = curling
+// away from a straight line, localY = "along the arm"); the root's own
+// position/rotation (same outward-and-down spoke formula the old single-
+// mesh arm used) then carries that curl out into the world as a radial
+// skirt below the head.
+function octopusArm(c, angle, baseR, headY) {
+  const root = new THREE.Group();
+  root.position.set(Math.cos(angle) * baseR, headY, Math.sin(angle) * baseR);
+  root.rotation.set(Math.sin(angle) * 0.5, 0, Math.cos(angle) * -0.5);
+  // Control points sweep out then hook back in (tip dx goes negative) —
+  // a straight-segment chain with only a small direction change per joint
+  // read as spider legs, not a curl; this gives each arm a visible bend.
+  g_octArmPts.length = 0;
+  g_octArmPts.push([0, 0], [0.24, 0.36], [0.4, 0.68], [0.3, 1.02]);
+  const radii = [0.11, 0.08, 0.05];
+  for (let i = 0; i < 3; i++) {
+    const [x0, y0] = g_octArmPts[i];
+    const [x1, y1] = g_octArmPts[i + 1];
+    const dx = x1 - x0, dy = y1 - y0;
+    const len = Math.hypot(dx, dy);
+    const seg = m('cyl', c, {
+      p: [(x0 + x1) / 2, (y0 + y1) / 2, 0],
+      r: [0, 0, Math.atan2(-dx, dy)],
+      s: [radii[i], len, radii[i]],
+    });
+    root.add(seg);
+  }
+  return root;
+}
+const g_octArmPts = []; // scratch, reused per-arm build (not per-frame)
+
 function octopus(c) {
   const g = new THREE.Group();
-  g.add(m('sphere', c, { p: [0, 0.3, 0], s: [0.62, 0.72, 0.62] }));
-  eyes(g, 0.42, 0.45, 0.24, 0.09);
+  // Sculpt round 2: a sphere-with-straight-legs read as no species at all.
+  // Real signature is a bulbous mantle tilted back off a distinct head, big
+  // recognizable eyes, and 8 arms that curl rather than point like spokes.
+  g.add(m('sphere', c, { p: [-0.16, 0.46, 0], r: [0, 0, Math.PI / 6], s: [0.56, 0.74, 0.56] }));
+  // Head sits forward and slightly proud of the mantle (a small gap from
+  // the arm attachment ring below) so it reads as its own feature instead
+  // of disappearing into either the mantle above or the arm cluster below.
+  g.add(m('sphere', c, { p: [0.24, 0.08, 0], s: [0.4, 0.38, 0.4] }));
+  // Large eyes: pale sclera + dark pupil per side, sitting on the front of
+  // the head — an octopus's most recognizable feature, so they're sized
+  // well past the shared eyes() helper's usual tiny-dot scale.
+  for (const z of [1, -1]) {
+    g.add(m('sphere', 0xf0f7f5, { p: [0.52, 0.14, z * 0.22], s: [0.17, 0.17, 0.17] }));
+    g.add(m('sphere', 0x0a1820, { p: [0.61, 0.14, z * 0.25], s: [0.09, 0.09, 0.09] }));
+  }
   const arms = [];
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 + 0.3;
-    const arm = m('cyl', c, {
-      p: [Math.cos(a) * 0.4, -0.35, Math.sin(a) * 0.4],
-      r: [Math.sin(a) * 0.5, 0, Math.cos(a) * -0.5],
-      s: [0.06, 1.0, 0.06],
-    });
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + 0.2;
+    const arm = octopusArm(c, a, 0.3, -0.22);
     arms.push(arm);
     g.add(arm);
   }
@@ -518,7 +568,12 @@ function whaleShark(c) {
   // signature is a flat, wide, blunt head with a near-full-width terminal
   // mouth, so the head is flattened vertically and widened laterally
   // (rather than made taller) to sit flush with the body's own silhouette.
-  g.add(m('capsule', 0xa8c4d6, { p: [1.5, -0.08, 0], r: [0, 0, RZ], s: [0.55, 0.55, 1.25] }));
+  // Sculpt round 2: that head capsule's own radius was still wider than
+  // the main body had already tapered to at the same x — a visible bump
+  // where the two surfaces met. Shrinking the head's radius and sliding it
+  // forward, closer to where the main body's taper is nearly finished,
+  // blends the two into one continuous line instead of a stepped seam.
+  g.add(m('capsule', 0xa8c4d6, { p: [1.65, -0.06, 0], r: [0, 0, RZ], s: [0.42, 0.5, 1.15] }));
   const tail = m('cone', c, { p: [-2.15, 0.2, 0], r: [0, 0, -RZ], s: [0.16, 0.9, 1.1] });
   g.add(tail);
   // Vertical tail fluke: two lobes at the tip instead of one symmetric cone
