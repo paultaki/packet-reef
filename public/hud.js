@@ -178,6 +178,11 @@ export function createHud() {
 
   const tide = [];
   let scrubIndex = null; // null = following live; else a paused playhead index
+  // Set once a parked playhead has been slid all the way to index 0 and the
+  // moment it pointed at aged out of the ring — from then on the age label
+  // would undercount ("119s ago" forever), so it degrades to "2+ min ago"
+  // until the user picks a new position.
+  let scrubAgedOut = false;
   let scrubCb = null;
   let dragging = false;
 
@@ -209,17 +214,23 @@ export function createHud() {
       el.tideLive.append(node('span', 'tide-live-dot', '●'), document.createTextNode(' live'));
       return;
     }
-    el.tideLive.append(document.createTextNode('◀ back to live'));
+    // A spacebar pause freezes the reef at *now* — nothing was rewound, so
+    // "back" would promise the wrong direction. Only a parked playhead is
+    // actually behind live.
+    el.tideLive.append(document.createTextNode(scrubbed ? '◀ back to live' : '▶ resume live'));
   }
 
   // While scrubbed, the header label swaps from the standing instruction to
   // the playhead's age. Keeping the seconds out of the button stops its
   // growing text from squeezing the label into a mid-word ellipsis (the
-  // .tide-head row is fixed-width, so one side has to give).
+  // .tide-head row is fixed-width, so one side has to give). "sec", not
+  // "s": the label is uppercased by CSS and "45S AGO" reads as a letter.
   function updateTideLabel() {
     if (!el.tideLabel) return;
     el.tideLabel.textContent = scrubIndex != null
-      ? `viewing ${Math.max(0, tide.length - 1 - scrubIndex)}s ago`
+      ? (scrubAgedOut
+        ? 'viewing 2+ min ago'
+        : `viewing ${Math.max(0, tide.length - 1 - scrubIndex)} sec ago`)
       : 'last 2 min · drag to rewind';
   }
 
@@ -290,7 +301,10 @@ export function createHud() {
     // index so it keeps pointing at the moment the visitor actually paused
     // on, and the line visually travels left with it. Clamped at 0, where
     // the moment has aged out of the buffer entirely.
-    if (slid && scrubIndex != null) scrubIndex = Math.max(0, scrubIndex - 1);
+    if (slid && scrubIndex != null) {
+      if (scrubIndex === 0) scrubAgedOut = true; // clamped: the moment left the buffer
+      scrubIndex = Math.max(0, scrubIndex - 1);
+    }
     drawTide();
   }
 
@@ -335,6 +349,7 @@ export function createHud() {
 
   function handleScrubMove(e) {
     if (tide.length < 2) return;
+    scrubAgedOut = false; // the user just picked a fresh, in-buffer position
     scrubIndex = indexFromEvent(e);
     drawTide();
     scrubCb?.(scrubIndex);

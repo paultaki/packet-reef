@@ -256,12 +256,12 @@ html, body {
 }
 .totals-row { display: flex; align-items: baseline; gap: 18px; }
 
-/* tide header row: static "what am I looking at" label + live/rewind state.
-   Single line, no wrap — the seconds-ago count inside #tide-live changes
-   digit count every tick while scrubbed, and letting that push the row
-   height would reopen the same resize glitch #tide's fixed width fixes.
-   The label (decorative) ellipsis-truncates under pressure; the button
-   (the part that actually matters) never does. */
+/* tide header row: "what am I looking at" label + live/rewind state.
+   Single line, no wrap — the label carries the seconds-ago count while
+   scrubbed (its digit count changes every tick), and letting that push the
+   row height would reopen the same resize glitch #tide's fixed width
+   fixes. The label ellipsis-truncates under pressure; the button (the part
+   that actually matters) never does. */
 .tide-head {
   display: flex; align-items: center; justify-content: space-between;
   gap: 8px;
@@ -488,7 +488,7 @@ kbd {
 }
 .hud--hint .dir { color: var(--ink-dim); }
 
-/* guided first dive: the hint footer sits at bottom:18px, directly under
+/* guided first dive: the hint footer sits at bottom:4px, directly under
    #tour-caption's bottom:28px card — fade it out for the tour's duration
    instead of letting the two overlap, and let it fade back in on handback
    (body.touring is added in tour.js's start() and removed in finish()). */
