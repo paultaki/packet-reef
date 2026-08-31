@@ -358,7 +358,7 @@ function seahorse(c) {
 
   // Dorsal fin: fan on the -X (back) side of mid-trunk, angled up and back
   // so a rotation.y flutter reads as a fin flutter, not a head-on flap.
-  const fin = m('cone', accent, { p: [-0.09, 0.24, 0], r: [0, 0, -0.5], s: [0.15, 0.24, 0.045] });
+  const fin = m('cone', accent, { p: [-0.09, 0.24, 0], r: [0, 0, 0.5], s: [0.15, 0.24, 0.045] });
   g.add(fin);
   // Belly keel: darker plate on the belly's forward face for the two-tone read.
   g.add(m('sphere', accent, { p: [0.23, 0.1, 0], s: [0.08, 0.11, 0.065] }));

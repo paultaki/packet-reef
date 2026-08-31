@@ -30,6 +30,7 @@ export function createHud() {
     topList: document.getElementById('top-list'),
     tide: document.getElementById('tide'),
     tideLive: document.getElementById('tide-live'),
+    tideLabel: document.getElementById('tide-label'),
   };
 
   // ---- tweened numbers: rates glide between samples ----
@@ -208,15 +209,24 @@ export function createHud() {
       el.tideLive.append(node('span', 'tide-live-dot', '●'), document.createTextNode(' live'));
       return;
     }
-    const label = scrubbed
-      ? `◀ ${Math.max(0, tide.length - 1 - scrubIndex)}s ago — back to live`
-      : '◀ back to live';
-    el.tideLive.append(document.createTextNode(label));
+    el.tideLive.append(document.createTextNode('◀ back to live'));
+  }
+
+  // While scrubbed, the header label swaps from the standing instruction to
+  // the playhead's age. Keeping the seconds out of the button stops its
+  // growing text from squeezing the label into a mid-word ellipsis (the
+  // .tide-head row is fixed-width, so one side has to give).
+  function updateTideLabel() {
+    if (!el.tideLabel) return;
+    el.tideLabel.textContent = scrubIndex != null
+      ? `viewing ${Math.max(0, tide.length - 1 - scrubIndex)}s ago`
+      : 'last 2 min · drag to rewind';
   }
 
   function drawTide() {
     if (!el.tide) return;
     updateTideLive();
+    updateTideLabel();
     const ctx = el.tide.getContext('2d');
     const { width: w, height: h } = el.tide;
     ctx.clearRect(0, 0, w, h);
