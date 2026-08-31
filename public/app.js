@@ -15,6 +15,7 @@ import { createCinema } from './cinema.js';
 import { createTour, hasToured, markToured } from './tour.js';
 import { createTimeline } from './timeline.js';
 import { createDayNight } from './daynight.js';
+import { capturePhoto } from './capture.js';
 
 const mount = document.getElementById('scene');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -206,6 +207,33 @@ addEventListener('keydown', (e) => {
   if (e.target !== document.body) return;
   e.preventDefault();
   togglePause();
+});
+
+// ---- photo card (📷 / P) ----
+//
+// Grabs the WebGL frame — never the HUD, same "clean shot" idea as the H
+// hide-HUD key (interact.js) — and downloads a captioned PNG. Allowed at
+// any time, including mid-cinema/tour (a great moment to capture) and
+// while paused (the frozen frame is a feature, not a blocker).
+const shutterFlash = document.getElementById('shutter-flash');
+const photoBtn = document.getElementById('photo-toggle');
+
+async function takePhoto() {
+  const saved = await capturePhoto({ renderer, pipeline, snapshot: lastSnapshot });
+  if (!saved) return;
+  // audio.ping() already no-ops when sound is off (audio.js gates play()
+  // on its own `on` flag), so no isOn() check needed here.
+  audio.ping();
+  if (reduced.matches) return; // shutter flash is pure motion, skip it
+  shutterFlash.classList.add('flash');
+  setTimeout(() => shutterFlash.classList.remove('flash'), 120);
+}
+
+photoBtn.addEventListener('click', takePhoto);
+addEventListener('keydown', (e) => {
+  if (e.key !== 'p' && e.key !== 'P') return;
+  if (e.target !== document.body) return;
+  takePhoto();
 });
 
 // ---- live data ----

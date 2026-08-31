@@ -107,7 +107,7 @@ html, body {
 .dot[data-state='reconnecting'] { background: oklch(80% 0.16 75); }
 @keyframes pulse { 50% { opacity: 0.45; } }
 
-#sound-toggle, #cinema-toggle, #daynight-toggle {
+#sound-toggle, #cinema-toggle, #daynight-toggle, #photo-toggle {
   background: none; border: none;
   font-size: 13px;
   cursor: pointer;
@@ -117,9 +117,23 @@ html, body {
   filter: grayscale(0.4);
   transition: filter 0.2s ease, transform 0.15s ease;
 }
-#sound-toggle:hover, #cinema-toggle:hover, #daynight-toggle:hover { transform: scale(1.15); filter: none; }
+#sound-toggle:hover, #cinema-toggle:hover, #daynight-toggle:hover, #photo-toggle:hover { transform: scale(1.15); filter: none; }
 #sound-toggle[data-on='true'] { filter: none; }
 #daynight-toggle[data-override]:not([data-override='']) { filter: none; }
+
+/* shutter flash (P / 📷): a 120ms white pulse standing in for a physical
+   shutter. Opacity-only so it stays compositor-friendly; skipped entirely
+   under reduced motion (app.js never adds the class in that case) with a
+   CSS backstop below in case that guard is ever bypassed. */
+#shutter-flash {
+  position: fixed; inset: 0;
+  z-index: 20;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms ease-out;
+}
+#shutter-flash.flash { opacity: 0.85; }
 
 /* legend */
 .hud--legend {
