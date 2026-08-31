@@ -1,14 +1,38 @@
 {
   "name": "packet-reef",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Live 3D underwater visualization of your Mac's real network traffic",
   "type": "module",
-  "private": true,
+  "bin": {
+    "packet-reef": "bin/packet-reef.mjs"
+  },
+  "files": [
+    "server.mjs",
+    "lib",
+    "public",
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test"
   },
   "engines": {
     "node": ">=20"
-  }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/paultaki/packet-reef"
+  },
+  "keywords": [
+    "network",
+    "visualization",
+    "three.js",
+    "macos",
+    "aquarium",
+    "nettop",
+    "network-monitor"
+  ]
 }

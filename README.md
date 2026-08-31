@@ -2,11 +2,32 @@
 
 A live 3D underwater scene where the sea life **is** your Mac's network
 traffic. Every creature maps 1:1 to a real network flow observed by macOS
-`nettop` — no sudo, no kernel extensions, zero npm dependencies.
+`nettop` — no sudo, no kernel extensions, zero npm dependencies, zero CDN
+calls at runtime (Three.js ships vendored in `public/vendor/`). Once the
+page has loaded, it keeps working with Wi-Fi off.
+
+## Requirements
+
+- macOS (reads traffic via the built-in `nettop`; a cross-platform demo mode
+  is planned)
+- Node ≥ 20
+
+## Install & run
 
 ```bash
-npm start          # → http://localhost:7333
+npx packet-reef     # → installs nothing permanent, opens http://localhost:7333
 ```
+
+or clone and run from source:
+
+```bash
+git clone https://github.com/paultaki/packet-reef.git
+cd packet-reef
+npm start           # → http://localhost:7333
+```
+
+First visit gets a short guided first dive — the camera calls out a couple
+of real flows by name once live traffic arrives, then hands control back.
 
 ## How to read the water
 
@@ -20,6 +41,9 @@ npm start          # → http://localhost:7333
 | Meandering | Balanced / idle chatter |
 | **Whale shark + name tag** | A flow sustaining > 1.5 MB/s — tagged with the app that owns it |
 | Coral on the sea floor | A real **listening port** (your servers are the reef — LM Studio, Docker, dev servers…) |
+| Headphones / glasses / beanie / headset / controller | A recognized service riding that flow — Spotify/Apple Music/SoundCloud, YouTube/Netflix/Twitch/Disney+, GitHub, Zoom/Meet/Teams/FaceTime, Steam/PlayStation/Xbox/Epic |
+| Darker water, bioluminescent glow | It's night where you are — the reef follows your local clock (dawn/day/dusk/night), cycle-able with 🌓 |
+| Name tags say "Safari" not "com.apple.WebKit.Networking" | Every label is translated to plain language — raw process names stay one click away in the inspector |
 
 | Creature | Traffic |
 |---|---|
@@ -49,8 +73,12 @@ second from the same data. Drag to orbit; the camera sways gently when idle.
 | Hover a legend row | Spotlight that species (everything else fades) |
 | Click legend rows | Solo one or more species (click again to clear) |
 | `H` | Photo mode (hides the HUD) |
+| `P` or 📷 | **Photo card** — captures the clean WebGL frame (no HUD) as a captioned PNG download, any time, even mid-tour or while paused |
+| `Space` | **Pause** the reef — traffic keeps recording in the background, nothing is lost |
+| Drag the tide chart | **Rewind** — scrub the last 2 minutes; the whole HUD and scene rewind with you. Release at the live edge to resume |
+| 🌓 in the status chip | Cycle the day/night look: auto (follows your clock) → day → night → back to auto |
 | `C` or 🎬 | **Cinema tour** — letterboxed auto-touring camera with documentary title cards (wide drifts, whale-shark close-ups, species spotlights, coral-garden dollies). Also starts on its own after 90 s idle, screensaver-style; any input hands the camera back |
-| 🔇 in the status chip | Underwater ambience + whale call on heavy transfers (ElevenLabs-generated, ships in `public/audio/`) |
+| 🔇 in the status chip | Underwater ambience + whale call on heavy transfers, panned to where the creature actually is (ElevenLabs-generated, ships in `public/audio/`) |
 
 ## Summon the pufferfish
 
@@ -104,6 +132,10 @@ Notable honesty details:
   Wireshark's **ChmodBPF** once), the server automatically runs a tiny
   `tcpdump` sidecar filtered to `icmp or icmp6` and pufferfish appear when
   anything pings. Without it the pufferfish simply waits — no sudo, ever.
+- **Three.js is vendored, not fetched.** `public/vendor/` carries the
+  module build plus the OrbitControls/EffectComposer/UnrealBloomPass addons
+  used by the scene — no import-map CDN, no build step, and the page still
+  renders with the network off.
 
 ## Develop
 
@@ -114,3 +146,7 @@ PORT=8000 npm start
 
 `/api/state` returns the latest snapshot as JSON for debugging, and
 `window.__reef` in the browser console exposes live population counts.
+
+## License
+
+MIT © Paul Takisaki — see [LICENSE](LICENSE).
