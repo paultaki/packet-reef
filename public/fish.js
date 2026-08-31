@@ -31,7 +31,9 @@ const _glyphWorld = new THREE.Vector3(); // scratch, reused across creatures
 // inside one, that's what a person recognizes ("YouTube" beats "Google
 // Chrome" as the headline). Everything else keeps proc first, service
 // second, since the app itself usually *is* the story (Slack, Spotify...).
-const SERVICE_FIRST_PROCS = new Set(['Safari', 'Google Chrome']);
+const SERVICE_FIRST_PROCS = new Set([
+  'Safari', 'Google Chrome', 'Firefox', 'Arc', 'Brave Browser', 'Microsoft Edge', 'Chromium',
+]);
 
 // Whale name tag: only bigflow creatures ever call this (see setTag call
 // sites below), so it's free to take a richer signature than the plain

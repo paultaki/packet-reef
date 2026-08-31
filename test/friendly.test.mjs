@@ -33,8 +33,30 @@ test('resolves truncated nettop names against the full canonical name', () => {
   // nettop truncates process names to ~15-20 chars — these are what it
   // actually emits for the untruncated names above.
   assert.equal(friendlyName('com.apple.WebKi'), 'Safari');
-  assert.equal(friendlyName('Google Chrome H'), 'Google Chrome');
   assert.equal(friendlyName('Superhuman Help'), 'Superhuman');
+});
+
+test('does not guess on a bare " H" tail with no independent confirmation', () => {
+  // A 2-char surviving fragment (" H") is too weak a signal on its own —
+  // "AB H" and "Search H" could just as easily be real, unrelated names.
+  // "Google Chrome H" is the same shape: nothing confirms "Google Chrome"
+  // as a base, so it now passes through instead of guessing.
+  assert.equal(friendlyName('AB H'), 'AB H');
+  assert.equal(friendlyName('Search H'), 'Search H');
+  assert.equal(friendlyName('Google Chrome H'), 'Google Chrome H');
+});
+
+test('accepts a short fragment strip when the rule table confirms the base', () => {
+  // "Grok Bot H" strips to "Grok Bot" via the same weak 2-char fragment as
+  // "AB H" -> "AB", but "Grok Bot" independently resolves through the rule
+  // table (the Grok regex), so the strip is trusted here where it wasn't
+  // for "AB H".
+  assert.equal(friendlyName('Grok Bot H'), 'Grok');
+});
+
+test('re-enters the rule table once after a full suffix strip', () => {
+  assert.equal(friendlyName('Microsoft Word Helper'), 'Word');
+  assert.equal(friendlyName('Microsoft Outlook Helper'), 'Outlook');
 });
 
 test('leaves a recognizable app name alone when there is no helper noise', () => {
@@ -65,6 +87,14 @@ test('maps recognizable desktop apps to their plain names', () => {
   assert.equal(friendlyName('Codex (Service)'), 'Codex');
   assert.equal(friendlyName('Codex (Renderer)'), 'Codex');
   assert.equal(friendlyName('Discord Helper (Renderer)'), 'Discord');
+});
+
+test('matches Codex tightly and the lowercase codex CLI exactly', () => {
+  assert.equal(friendlyName('Codex (GPU)'), 'Codex');
+  assert.equal(friendlyName('codex'), 'Codex');
+  // "Codexy" merely starts with "Codex" — must not match via a stray
+  // trailing wildcard outside the optional (Renderer|Service|GPU) group.
+  assert.equal(friendlyName('Codexy'), 'Codexy');
 });
 
 test('maps system daemons for sharing, messages, and Siri', () => {

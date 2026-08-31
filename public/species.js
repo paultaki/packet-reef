@@ -584,8 +584,8 @@ function whaleShark(c) {
   g.add(m('cone', c, { p: [0.4, -0.5, 0.9], r: [1.3, 0, -0.6], s: [0.5, 0.7, 0.1] }));
   g.add(m('cone', c, { p: [0.4, -0.5, -0.9], r: [-1.3, 0, -0.6], s: [0.5, 0.7, 0.1] }));
   // Mouth: wide and terminal, spanning nearly the full flattened head width
-  // (head radius z=1.25 -> full width 2.5; fix round 1 take 2 widened the
-  // mouth from 1.05 to 2.05, ~82% of that width, since the first pass was
+  // (head scale z=1.15 -> full width 2.3; fix round 1 take 2 widened the
+  // mouth from 1.05 to 2.05, ~89% of that width, since the first pass was
   // still under half the head width and read as a slit, not a mouth).
   g.add(m('box', 0x162229, { p: [2.02, -0.32, 0], s: [0.12, 0.1, 2.05] }));
   // Gill slits: three per side, just behind the head.
