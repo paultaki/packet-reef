@@ -1,5 +1,7 @@
 # Packet Reef 🪸
 
+![A whale shark and schools of fish drifting through god rays — every creature is a live network flow](docs/hero.gif)
+
 A live 3D underwater scene where the sea life **is** your Mac's network
 traffic. Every creature maps 1:1 to a real network flow observed by macOS
 `nettop` — no sudo, no kernel extensions, zero npm dependencies, zero CDN
