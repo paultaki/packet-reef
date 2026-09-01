@@ -459,36 +459,28 @@ kbd {
   color: var(--ink-dim);
 }
 
-/* hint footer: bottom:4px, not 18px — the corner HUD cards (totals,
-   top-talkers) sit at bottom:18px, so 0-18px is the free strip. padding:0
-   overrides the .hud base rule's card padding, which otherwise pads this
-   text-only footer tall enough to reach back into that strip. */
+/* hint footer: a real card pill, centered in the gap between the two
+   corner cards (same bottom:18px row). Readability over the bright caustic
+   floor comes from the card backdrop, not bare text + shadow. Width is
+   capped to that free gap (totals card ≈ 300px incl. margin on the left,
+   top-talkers ≈ 246px on the right, plus breathing room), and instead of
+   ever cropping, whole hint segments drop out at the breakpoints further
+   down so the line shrinks to what fits. */
 .hud--hint {
-  bottom: 4px; left: 50%; transform: translateX(-50%);
-  background: none; border: none; box-shadow: none;
-  backdrop-filter: none; -webkit-backdrop-filter: none;
-  padding: 0;
-  font-size: 12px;
-  /* at bottom:4px, height:14px keeps the box inside the 0-18px free strip
-     below the corner cards. line-height alone isn't enough: the <kbd> tags
-     carry their own border+padding, which grows the line past line-height,
-     so the explicit height (+ overflow:hidden below) hard-caps it. */
-  line-height: 14px;
-  height: 14px;
-  letter-spacing: 0.05em;
-  color: var(--ink-dim);
-  text-shadow: 0 1px 8px oklch(10% 0.03 240 / 0.8);
+  bottom: 18px; left: 50%; transform: translateX(-50%);
+  padding: 7px 14px;
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
+  color: var(--ink);
   white-space: nowrap;
-  /* Safety net, not the goal — the copy is meant to fit in full at 1280px.
-     If a narrower window ever can't fit it, truncate rather than crop the
-     card ends off-screen the way the old un-bounded footer did. */
-  max-width: calc(100vw - 24px);
+  max-width: calc(100vw - 585px);
+  /* Safety net only — the segment drops below should always win first. */
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.hud--hint .dir { color: var(--ink-dim); }
+.hud--hint .dir { color: var(--accent, oklch(83% 0.11 200)); }
 
-/* guided first dive: the hint footer sits at bottom:4px, directly under
+/* guided first dive: the hint footer sits at bottom:18px, directly under
    #tour-caption's bottom:28px card — fade it out for the tour's duration
    instead of letting the two overlap, and let it fade back in on handback
    (body.touring is added in tour.js's start() and removed in finish()). */
@@ -503,7 +495,13 @@ body.touring #hover-chip { display: none; }
   position: fixed; inset: 40% 0 auto; text-align: center;
 }
 
-@media (max-width: 1200px) {
+/* Progressive hint trim — drop whole segments (lowest value first) as the
+   center gap narrows, so the pill always shows complete hints instead of a
+   cropped or ellipsized line. Below 940px the gap is gone; hide the pill. */
+@media (max-width: 1760px) { .hud--hint .hint-ping { display: none; } }
+@media (max-width: 1500px) { .hud--hint .hint-keys { display: none; } }
+@media (max-width: 1150px) { .hud--hint .hint-dir { display: none; } }
+@media (max-width: 940px) {
   .hud--hint { display: none; }
 }
 @media (max-width: 900px) {
