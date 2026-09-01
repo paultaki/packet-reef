@@ -1,5 +1,11 @@
 # Agent Notes
 
+## 2026-09-01 · claude-code (hero GIF)
+- **Did:** Shipped the deferred README hero: canvas.captureStream(30)+MediaRecorder recording of the cinema tour (25.8s webm source kept at ~/Development/.media/packet-reef/hero/), best 11s window cut to docs/hero.gif (720x405, 10fps, 13.1MB — hqdn3d denoise + 128-color Bayer palette; caustics grain otherwise blows GIF size 3x) + docs/poster.png (1280px, for og/social later). README now opens with the GIF. Commit 3bb8c76.
+- **Why:** Paul's original glow-up item #1, deferred until visuals landed — they have.
+- **Next:** Paul may replace docs/hero.gif with a hand-recorded take (includes HUD) — same path, just overwrite + commit. Still queued: demo tide mode, og card wiring, npm publish (Paul-only). PUSH STILL HELD pending Paul's word.
+- **Watch out:** hero.gif is 13MB in-repo; if it ever gets re-cut, keep under ~15MB or GitHub's README render gets sluggish. Canvas capture excludes DOM HUD/letterbox by design.
+
 ## 2026-09-01 · claude-code (hint bar readability, round 4)
 - **Did:** Rebuilt `.hud--hint` as a real HUD card pill (commit c6c3307): backdrop-blur card at bottom:18px (same row as the corner cards), 12.5px `var(--ink)` text, `max-width: calc(100vw - 585px)` capped to the free gap between the totals (~300px incl. margin) and top-talkers (~246px) cards. Replaced the single hide-at-1200px rule with progressive segment trim — markup split into `.hint-dir` / core / `.hint-keys` / `.hint-ping` spans with separators inside each optional span; `.hint-ping` drops ≤1760px, `.hint-keys` ≤1500px, `.hint-dir` ≤1150px, whole pill ≤940px — so narrow windows get complete shorter hints, never a cropped line. Reverted the bottom:4px/height:14px strip hack from round 3 (kbd-clip risk gone with it). 55/55 tests.
 - **Why:** Paul: the bar was "still really difficult to read" (bare text over the bright animated caustics floor — contrast problem, not font size) and he asked what happens when the window gets too small (previously: mid-line ellipsis, then vanishing at 1200px).
