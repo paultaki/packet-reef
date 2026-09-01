@@ -199,23 +199,6 @@ function applySnapshotToScene(snap) {
   reef.applySnapshot(snap);
   reef.applyListeners(snap.listeners);
   hud.updateStats(snap);
-
-  // Star of the show: spotlight the single heaviest bigflow, tracking it as
-  // it swims. Only one at a time — clear when nothing currently qualifies
-  // (demoted, or no whale at all in this snapshot). Lives here, not on the
-  // live path, because a scrub swaps the whole population out from under
-  // the cone: picking the target from the snapshot the scene is actually
-  // showing is the only way the cone can't end up chasing a creature that
-  // was disposed two rewinds ago.
-  let heaviest = null;
-  for (const flow of snap.flows) {
-    if (flow.cls !== 'bigflow') continue;
-    const bps = flow.inBps + flow.outBps;
-    if (!heaviest || bps > heaviest.bps) heaviest = { id: flow.id, bps };
-  }
-  const heaviestCreature = heaviest && reef.creatures.get(heaviest.id);
-  if (heaviestCreature) fx.spotlight(heaviestCreature.group);
-  else fx.clearSpotlight();
 }
 
 function setPaused(next) {
