@@ -200,6 +200,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
     clearSelection: () => select(null),
     onSample() {
       if (!selected) return;
+      if (!selected.group.visible) { select(null); return; }
       // A creature can come back from dying (fish.js's revive path: rewind
       // past a dropout, then catch back up to live). Without clearing the
       // timestamp, the card would still auto-close three seconds after the

@@ -28,6 +28,7 @@ export function createApps({reef, interact, onChange}) {
     const query=search.value.trim().toLocaleLowerCase();
     const roster=appRoster(snapshot.flows,selected);
     for(const name of favorites)if(!roster.some(a=>a.name===name))roster.push({name,count:0,bps:0});
+    roster.sort((a,b)=>Number(favorites.has(b.name))-Number(favorites.has(a.name)));
     const present=new Set(roster.map(a=>a.name));
     for(const [name,row] of rows)if(!present.has(name)){row.remove();rows.delete(name);}
     let visible=0;
@@ -64,7 +65,7 @@ export function createApps({reef, interact, onChange}) {
     for(const flow of displayed) {
       let row=flowRows.get(flow.id);
       if(!row){row=document.createElement('button');row.type='button';row.className='flow-row';row.addEventListener('click',()=>interact.selectFlow(flow.id));flowRows.set(flow.id,row);flowsEl.append(row);}
-      row.textContent=`${flow.service || flow.remote || 'Unknown destination'} · ${formatRate(flow.inBps+flow.outBps)}`;
+      row.textContent=`${flow.service || flow.remote || 'Unknown destination'} · ${formatRate((flow.inBps ?? 0)+(flow.outBps ?? 0))}`;
     }
     flowsEl.hidden=!selected;
   }
