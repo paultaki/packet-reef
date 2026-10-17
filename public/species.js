@@ -80,7 +80,7 @@ function addRim(material, colorHex, { jellyGlow = false, swim = false } = {}) {
     shader.vertexShader = (
       'uniform float uCausticTime;\nvarying vec3 vCausticWorld;\nvarying float vCausticUp;\nvarying float vObjY;\n' + shader.vertexShader
     ).replace('#include <begin_vertex>', `#include <begin_vertex>
-      ${swim ? 'float tailWeight = clamp((0.45-position.x)/1.8,0.0,1.0); transformed.z += sin(uCausticTime*5.0-position.x*3.1+modelMatrix[3].z*.31)*tailWeight*tailWeight*.13;' : ''}
+      ${swim ? 'float tailWeight = clamp((0.45-position.x)/1.8,0.0,1.0); transformed.z += sin(uCausticTime*5.0+position.x*3.1+modelMatrix[3].z*.31)*tailWeight*tailWeight*.13;' : ''}
     `).replace(
       '#include <worldpos_vertex>',
       `#include <worldpos_vertex>
@@ -535,7 +535,7 @@ function turtle(c) {
 function octopusArm(c, angle, baseR, headY) {
   const root = new THREE.Group();
   root.position.set(Math.cos(angle) * baseR, headY, Math.sin(angle) * baseR);
-  root.rotation.set(0, -angle, Math.PI - .35);
+  root.rotation.set(0, Math.PI - angle, Math.PI - .35);
   const key='octopus-arm-'+angle.toFixed(3);
   if(!GEO.has(key)) {
     const curve=new THREE.CatmullRomCurve3([new THREE.Vector3(0,0,0),new THREE.Vector3(.23,.34,0),new THREE.Vector3(.44,.74,.05),new THREE.Vector3(.27,1.15,.12),new THREE.Vector3(.05,1.08,.18)]);

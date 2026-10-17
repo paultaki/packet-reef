@@ -90,3 +90,12 @@ test('individual size and pace vary but remain stable when a flow returns',()=>{
   reef.applySnapshot({flows:[]});reef.applySnapshot({flows});
   assert.equal(reef.creatures.get('variety-0').targetScale,original);
 });
+test('octopus arms extend downward and outward instead of crossing the center',()=>{
+  const g=buildCreature('vpn','octopus');
+  for(const arm of g.userData.anim.arms) {
+    arm.updateMatrix();
+    const tip=new THREE.Vector3(.05,1.08,.18).applyMatrix4(arm.matrix);
+    assert.ok(tip.y<arm.position.y);
+    assert.ok(tip.x*arm.position.x+tip.z*arm.position.z > arm.position.x**2+arm.position.z**2);
+  }
+});
