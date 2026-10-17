@@ -121,7 +121,6 @@ class Creature {
     this.jitter = new THREE.Vector3(rand(-3.5, 3.5), rand(-1.2, 1.2), rand(-3.5, 3.5));
     this.dir = Math.random() < 0.5 ? -1 : 1;
     this.bps = 0;
-    this.yaw = this.dir === 1 ? 0 : Math.PI;
     this.dying = false;
     this.dead = false;
     this.targetScale = this.def.scale;
@@ -141,6 +140,7 @@ class Creature {
 
     this.group.userData.creature = this; // raycast → creature lookup
     this.updateFromFlow(flow);
+    this.yaw = this.dir === 1 ? 0 : Math.PI;
     const [yLo, yHi] = this.def.depth;
     const x = this.dir >= 0 ? rand(-BOUNDS_X, -BOUNDS_X * 0.45) : rand(BOUNDS_X * 0.45, BOUNDS_X);
     this.group.position.set(
@@ -345,7 +345,8 @@ class Creature {
       vx += (ax / n) * 1.1 + sx * 0.85;
       vz += (az / n) * 1.1 + sz * 0.85;
     }
-    return (this.dir === 1 ? 0 : Math.PI) + clamp(Math.atan2(-vz, Math.abs(vx)), -.3, .3);
+    const steering = clamp(Math.atan2(-vz, Math.abs(vx)), -.3, .3);
+    return this.dir === 1 ? steering : Math.PI - steering;
   }
 
   update(dt, t, motion, mates, frustum) {

@@ -281,7 +281,7 @@ events.addEventListener('sample', (e) => {
     }
   }
 
-  if (paused) return; // still recording (above); just not driving the scene
+  if (paused || document.hidden) return; // record history without accumulating frozen departures
 
   applySnapshotToScene(lastSnapshot);
 

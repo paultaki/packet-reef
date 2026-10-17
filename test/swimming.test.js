@@ -64,3 +64,20 @@ test('offscreen departures release capacity on the next snapshot without waiting
   reef.applySnapshot({flows:[flow('new')]});
   assert.equal(reef.creatures.has('old'),false);assert.equal(reef.creatures.has('new'),true);
 });
+test('both cruising directions steer away from a neighbour in depth',()=>{
+  for (const dir of [-1,1]) {
+    const {reef}=setup();reef.applySnapshot({flows:[flow('one'),flow('two')]});
+    const [a,b]=[...reef.creatures.values()];
+    a.dir=dir;a.yaw=dir===1?0:Math.PI;b.yaw=a.yaw;
+    a.group.position.set(0,0,0);b.group.position.set(0,0,1);
+    assert.ok(-Math.sin(a.flockYaw(0,[a,b]))<0);
+  }
+});
+test('new uploads and downloads face into the tank immediately',()=>{
+  const {reef}=setup();
+  for(let i=0;i<30;i++) {
+    reef.applySnapshot({flows:[{...flow('upload'),outBps:500}, {...flow('download'),inBps:500}]});
+    assert.equal(reef.creatures.get('upload').yaw,Math.PI);
+    assert.equal(reef.creatures.get('download').yaw,0);
+  }
+});
