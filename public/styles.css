@@ -587,3 +587,31 @@ button:focus-visible,input:focus-visible{outline:2px solid #f1d39a;outline-offse
   body.photo #mobile-guide,body.cinema #mobile-guide{display:none}
   .filter-state{top:100px;font-size:10px}.app-row{min-height:35px}#app-list{max-height:92px}
 }
+
+/* Aquarium mode: instruments are optional, not permanent scenery. */
+#legend, #mobile-guide { display:none !important; }
+#totals { display:none; bottom:78px; background:rgba(3,30,38,.55); }
+body.show-activity #totals { display:flex; }
+#apps-panel { top:auto;bottom:78px;right:22px;max-height:65vh;overflow:auto;background:rgba(3,30,38,.58);backdrop-filter:blur(14px);box-shadow:0 8px 32px #00182022; }
+#apps-panel[hidden] { display:none; }
+#apps-close { border:0;background:none;color:inherit;font-size:22px;cursor:pointer;padding:0 3px; }
+.hud--status { background:rgba(3,30,38,.28);box-shadow:none;border:1px solid #b4e9e31a; }
+.hud--status button svg { width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;display:block; }
+.hud--status button { color:#d5e9e7;display:inline-grid;place-items:center;width:30px;height:30px; }
+#sound-toggle[data-on=false] .sound-wave,#sound-toggle[data-on=true] .sound-off { display:none; }
+.hud--title h1 { font-size:24px;letter-spacing:.18em; }
+.hud--title .tagline { font-size:10px;opacity:.65; }
+.reef-dock { bottom:20px;right:22px;display:flex;align-items:center;gap:15px;padding:9px 15px;background:rgba(3,30,38,.32);box-shadow:none;border:1px solid #b4e9e322; }
+.reef-dock button { display:flex;align-items:center;gap:8px;background:none;border:0;color:#d8e9e6;font:inherit;font-size:11px;cursor:pointer;padding:4px 0; }
+.reef-dock button[aria-expanded=true] { color:white; }
+.reef-dock svg { width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4; }
+.hud--hint { display:flex;align-items:center;gap:18px;bottom:22px;left:22px;transform:none;max-width:none;padding:11px 16px;background:rgba(3,30,38,.30);box-shadow:none;font-size:11px;letter-spacing:.025em;overflow:visible; }
+.hud--hint i { font-style:normal;opacity:.5; }.hud--hint kbd { border:0;padding:0;font:inherit; }
+.filter-state { top:auto;bottom:80px;background:rgba(3,30,38,.4); }
+@media(max-width:760px) {
+  .hud--hint { bottom:74px;left:50%;transform:translateX(-50%);gap:10px;font-size:10px;padding:9px 12px; }
+  .reef-dock { right:12px;bottom:18px; }.hud--title h1{font-size:20px;}
+  #apps-panel { left:12px;right:12px;width:auto;bottom:112px;max-height:55vh; }
+  #totals { bottom:112px; }.filter-state{bottom:113px;top:auto;}
+  .hud--status { top:60px;right:12px; }.hud--inspector{bottom:112px;}
+}

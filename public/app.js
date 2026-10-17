@@ -78,7 +78,7 @@ const soundBtn = document.getElementById('sound-toggle');
 soundBtn.addEventListener('click', async () => {
   await audio.toggle();
   soundBtn.dataset.on = String(audio.isOn());
-  soundBtn.textContent = audio.isOn() ? '🔊' : '🔇';
+  soundBtn.setAttribute('aria-pressed', String(audio.isOn()));
 });
 
 // Day/night cycle: real local clock drives fog/light/water tint plus
@@ -373,7 +373,7 @@ function frame() {
 
   ocean.update(dt, t, motion);
   water.update(t, camera, motion);
-  reef.update(dt, t);
+  reef.update(dt, t, camera);
   fx.update(dt, camera);
   interact.update(dt);
   setCreatureTime(causticT);
@@ -427,4 +427,29 @@ document.addEventListener('visibilitychange', () => {
     last = performance.now();
     frame();
   }
+});
+
+// Optional instruments stay out of the aquarium until requested.
+const appPanel = document.getElementById('apps-panel');
+const appToggle = document.getElementById('apps-toggle');
+const activityToggle = document.getElementById('activity-toggle');
+function showApps(open) {
+  appPanel.hidden = !open;
+  appToggle.setAttribute('aria-expanded', String(open));
+  if (open) { tour.skip(); if (cinema.isDriving()) cinema.toggle(); document.getElementById('app-search').focus(); }
+  else appToggle.focus();
+}
+appToggle.addEventListener('click', () => showApps(appPanel.hidden));
+document.getElementById('apps-close').addEventListener('click', () => showApps(false));
+activityToggle.addEventListener('click', () => {
+  const open = document.body.classList.toggle('show-activity');
+  activityToggle.setAttribute('aria-expanded', String(open));
+});
+appPanel.addEventListener('keydown', event => {
+  event.stopPropagation();
+  if (event.key === 'Escape') showApps(false);
+});
+
+addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !appPanel.hidden) showApps(false);
 });

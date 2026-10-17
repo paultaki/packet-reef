@@ -300,6 +300,34 @@ function tang(c) {
   g.userData.anim={style:'wiggle',tail,rate:.8}; return g;
 }
 
+function reefVariant(kind) {
+  if (kind === 0) return tang();
+  if (kind === 1) return clownfish(0xf48735);
+  const g = new THREE.Group();
+  const slender = kind === 3;
+  const color = kind === 2 ? 0xf3d14b : kind === 3 ? 0xe77b99 : 0x89d0c5;
+  g.add(sculpt(slender ? 'wrasse' : 'butterfly', slender
+    ? [[-1.25,.02,.02],[-.8,.22,.14],[0,.29,.20],[.7,.22,.15],[1.1,.03,.03]]
+    : [[-1,.02,.02],[-.55,.58,.15],[0,.82,.24],[.5,.62,.20],[.9,.18,.10],[1,.02,.02]], color));
+  for (const side of [-1,1]) {
+    if (slender) {
+      g.add(m('sphere',0x65275d,{p:[0,.05,side*.19],s:[.86,.055,.018]}));
+    } else {
+      for (const x of [-.35,.25]) g.add(m('sphere',kind===2?0x71502b:0x18576b,{p:[x,0,side*.218],s:[.07,.60,.026]}));
+    }
+    const pec=fin('variant-pec',[[.3,0],[-.2,-.32],[-.1,.1]],color);
+    pec.position.z=side*.22;pec.rotation.x=side*.55;g.add(pec);
+  }
+  g.add(fin(slender?'wrasse-dorsal':'butterfly-dorsal',slender
+    ? [[-.9,.15],[-.45,.4],[.55,.3],[.7,.15]]
+    : [[-.8,.2],[-.25,1.1],[.2,.7],[.55,.4]],color));
+  const tail=new THREE.Group();tail.position.x=slender?-1.15:-.9;
+  tail.add(fin('variant-tail',[[0,0],[-.5,.35],[-.4,0],[-.5,-.35]],color));g.add(tail);
+  eyes(g,slender?.85:.73,.12,.14,.05);
+  g.userData.anim={style:'wiggle',tail,rate:slender?1.4:.85};
+  return g;
+}
+
 function clownfish(c) {
   const g = new THREE.Group();
   g.add(sculpt('clown', [[-1,.03,.03],[-.7,.32,.20],[-.2,.47,.28],[.4,.40,.25],[.75,.22,.17],[.9,.02,.02]],c));
@@ -706,10 +734,14 @@ export const SPECIES = {
   listener: { css: '#ff9e7d', hex: 0xff8a66, creature: 'Coral',      label: 'Listening port',  depth: [-12, -12], scale: 1.0, speed: 0,   build: coral },
 };
 
-export function buildCreature(cls) {
+export function buildCreature(cls, identity = '') {
   const def = SPECIES[cls] ?? SPECIES.tcpOther;
   currentCls = cls; // scopes material caching/registration to this species
-  const group = def.build(def.hex);
+  let hash = 2166136261;
+  for (const ch of String(identity)) hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619) >>> 0;
+  const variant = hash % 5;
+  const group = cls === 'https' ? reefVariant(variant) : def.build(def.hex);
+  if (cls === 'https') group.userData.specimen = ['Blue tang', 'Clownfish', 'Golden butterflyfish', 'Rose wrasse', 'Striped angelfish'][variant];
   currentCls = 'shared';
   group.userData.cls = cls;
   return group;

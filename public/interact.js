@@ -83,7 +83,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
     const def = SPECIES[creature.cls] ?? SPECIES.tcpOther;
     const flow = creature.flow ?? {};
     const rate = formatRate((flow.inBps ?? 0) + (flow.outBps ?? 0));
-    const line1 = `${def.creature} (${def.label})`;
+    const line1 = `${creature.group.userData.specimen ?? def.creature} (${def.label})`;
     const line2 = `${flow.proc ?? '—'} → ${shortRemote(flow.remote)} · ${rate}`;
     return `${line1}\n${line2}`;
   }
@@ -137,7 +137,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
     const def = SPECIES[selected.cls] ?? SPECIES.tcpOther;
     const flow = selected.flow ?? {};
     el.swatch.style.color = def.css;
-    el.creature.textContent = def.creature;
+    el.creature.textContent = selected.group.userData.specimen ?? def.creature;
     el.cls.textContent = def.label;
     el.proc.textContent = flow.proc ?? '—';
     el.proc.title = flow.procRaw && flow.procRaw !== flow.proc ? flow.procRaw : '';

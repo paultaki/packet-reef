@@ -10,7 +10,9 @@ const BOUNDS_X = 36;
 const Z_RANGE = [-15, 7];
 const CAP = 150;
 const SCHOOLING = { https: 0.55, dns: 0.5, tcpOther: 0.45, http: 0.3 };
-const ANCHORED = new Set(['local']);
+const viewFrustum = new THREE.Frustum();
+const viewMatrix = new THREE.Matrix4();
+const bodySphere = new THREE.Sphere();
 
 // Shortest signed angular distance from a to b, in (-PI, PI] — shared by
 // the heading lerp below and the banking yaw-rate calc in update().
@@ -113,13 +115,13 @@ class Creature {
     this.id = flow.id;
     this.cls = flow.cls;
     this.def = SPECIES[flow.cls] ?? SPECIES.tcpOther;
-    this.group = buildCreature(flow.cls);
+    this.group = buildCreature(flow.cls, flow.id);
     this.phase = Math.random() * Math.PI * 2;
     this.wanderBase = rand(0, Math.PI * 2);
     this.jitter = new THREE.Vector3(rand(-3.5, 3.5), rand(-1.2, 1.2), rand(-3.5, 3.5));
-    this.dir = 0;
+    this.dir = Math.random() < 0.5 ? -1 : 1;
     this.bps = 0;
-    this.yaw = rand(0, Math.PI * 2);
+    this.yaw = this.dir === 1 ? 0 : Math.PI;
     this.dying = false;
     this.dead = false;
     this.targetScale = this.def.scale;
@@ -146,12 +148,7 @@ class Creature {
       rand(yLo, yHi),
       rand(Z_RANGE[0], Z_RANGE[1])
     );
-    // Anchored species hold station near a kelp column (kelp grows at
-    // x = -30 + i*10 in ocean.js; snap to that grid so they look at home).
-    this.anchorX = ANCHORED.has(this.cls)
-      ? -30 + Math.round(rand(0, 6)) * 10 + rand(-2, 2)
-      : null;
-    if (this.anchorX != null) this.group.position.x = this.anchorX;
+    this.anchorX = null;
     this.group.scale.setScalar(0.01);
 
     if (flow.cls === 'bigflow' && flow.proc) {
@@ -237,7 +234,7 @@ class Creature {
     // Direction of the creature = dominant direction of the flow right now.
     if (flow.inBps > flow.outBps * 1.3) this.dir = 1;
     else if (flow.outBps > flow.inBps * 1.3) this.dir = -1;
-    else this.dir = 0;
+    // Balanced or idle connections keep their last cruising direction.
     // Echo request/reply are symmetric, which would read as meandering —
     // but a terminal ping should be one purposeful courier crossing the
     // tank, so the pufferfish always swims straight through.
@@ -248,6 +245,7 @@ class Creature {
   die() {
     if (!this.dying) (this.group.visible ? this.fx : null)?.emitBubbles(this.group.position, 5, { spread: 0.4 });
     this.dying = true;
+    this.exitDir = Math.cos(this.yaw) >= 0 ? 1 : -1;
   }
 
   // Per-species idle animation; returns a speed multiplier (squid jets).
@@ -347,23 +345,11 @@ class Creature {
       vx += (ax / n) * 1.1 + sx * 0.85;
       vz += (az / n) * 1.1 + sz * 0.85;
     }
-    return Math.atan2(-vz, vx);
+    return (this.dir === 1 ? 0 : Math.PI) + clamp(Math.atan2(-vz, Math.abs(vx)), -.3, .3);
   }
 
-  update(dt, t, centroid, motion, mates) {
+  update(dt, t, motion, mates, frustum) {
     const g = this.group;
-
-    if (this.dying) {
-      // The fade-out rate rides `motion` like every other animation here:
-      // while paused (motion 0.05) a dying creature effectively holds
-      // instead of vanishing, so scrubbing back through the moment a flow
-      // closed shows the fish still there rather than an empty tank that
-      // quietly emptied itself under a frozen scene.
-      const s = g.scale.x * (1 - dt * 3.2 * motion);
-      g.scale.setScalar(s);
-      if (s < 0.02) this.dead = true;
-      return;
-    }
 
     // Base scale is tracked separately so the sonar puff below can layer a
     // multiplier on top without feeding back into the lerp. Hero entrance
@@ -415,11 +401,12 @@ class Creature {
     }
 
     g.scale.setScalar(Math.max(0.01, scl));
+    if (this.tag) this.tag.visible = this.hovered || this.selected;
 
     // Heading: downloads → +x, uploads → -x, balanced flows meander —
     // schooling species also flock (alignment + separation).
     const schools = SCHOOLING[this.cls] && mates && mates.length > 1;
-    const targetYaw = schools ? this.flockYaw(t, mates)
+    const targetYaw = this.dying ? (this.exitDir === 1 ? 0 : Math.PI) : schools ? this.flockYaw(t, mates)
       : this.dir === 1 ? 0
       : this.dir === -1 ? Math.PI
       : this.wanderBase + Math.sin(t * 0.1 + this.phase) * 1.5;
@@ -450,8 +437,8 @@ class Creature {
     // animate() runs after rateBoost so tail-beat amplitude (wiggle style)
     // can scale with how active the flow actually is right now.
     const speedNorm = clamp((rateBoost - 0.7) / 1.3, 0, 1);
-    const speedMul = this.animate(dt, t, speedNorm) * motion;
-    const speed = this.def.speed * speedMul * rateBoost * motion;
+    const speedMul = this.animate(dt, t, speedNorm);
+    const speed = Math.max(this.dying ? 5 : 1.2, this.def.speed * speedMul * rateBoost) * motion;
     g.position.x += Math.cos(this.yaw) * speed * dt;
     g.position.z += -Math.sin(this.yaw) * speed * 0.55 * dt;
 
@@ -517,22 +504,21 @@ class Creature {
     }
     g.position.z = clamp(g.position.z, Z_RANGE[0], Z_RANGE[1]);
 
-    // Schooling pull toward class centroid (offset per fish so they shoal).
-    const s = SCHOOLING[this.cls];
-    if (s && centroid) {
-      g.position.x += (centroid.x + this.jitter.x - g.position.x) * s * 0.35 * dt;
-      g.position.z += (centroid.z + this.jitter.z - g.position.z) * s * 0.35 * dt;
-      g.position.y += (centroid.y + this.jitter.y - g.position.y) * s * 0.2 * dt;
+    // Only recycle beyond the tank AND outside the camera, including a
+    // generous body radius. Closed flows cruise out at full size.
+    bodySphere.center.copy(g.position);
+    bodySphere.radius = Math.max(4, g.scale.x * 9);
+    const outside = !frustum || !frustum.intersectsSphere(bodySphere);
+    if (Math.abs(g.position.x) > BOUNDS_X && g.position.x * Math.cos(this.yaw) > 0 && outside) {
+      if (this.dying) this.dead = true;
+      else {
+        // Re-enter from the opposite edge, beyond the current view as well.
+        g.position.x = g.position.x > 0 ? -BOUNDS_X : BOUNDS_X;
+        while (frustum && frustum.intersectsSphere(bodySphere.set(g.position, Math.max(4, g.scale.x * 9)))) {
+          g.position.x += g.position.x < 0 ? -8 : 8;
+        }
+      }
     }
-
-    // Seahorses hold station near their kelp.
-    if (this.anchorX != null) {
-      g.position.x = THREE.MathUtils.lerp(g.position.x, this.anchorX, dt * 1.2);
-    }
-
-    // Wrap at the fog line.
-    if (g.position.x > BOUNDS_X) g.position.x = -BOUNDS_X + 0.5;
-    if (g.position.x < -BOUNDS_X) g.position.x = BOUNDS_X - 0.5;
   }
 
   dispose(scene) {
@@ -564,19 +550,23 @@ export class Reef {
     this.scene = scene;
     this.fx = fx;
     this.creatures = new Map();
-    this.centroids = new Map();
     this.flocks = new Map();
     this.motion = 1; // reduced-motion sets this to ~0.35
   }
 
   applySnapshot(snap) {
     const present = new Set();
-    // CAP budgets creatures that are actually swimming. Dying bodies — and
-    // the ':old' rekeyed leftovers from a class swap — are already on their
-    // way out, so counting them against the cap blocks spawns that should
-    // succeed. That bit hardest on a hard rewind: scrubbing back to a busy
-    // 150-flow snapshot found the map "full" of fading corpses and
-    // repopulated the tank with nothing at all.
+    // This is a bounded visual sample: up to 150 active + 150 departures.
+    // Reclaim only offscreen departures; never pop a visible fish to admit
+    // another one. New flows retry on the next snapshot if all slots are full.
+    for (const [id, c] of this.creatures) {
+      bodySphere.set(c.group.position, Math.max(4, c.group.scale.x * 9));
+      if (c.dying && this.hasCamera && !viewFrustum.intersectsSphere(bodySphere)) {
+        c.dead = true;
+        c.dispose(this.scene);
+        this.creatures.delete(id);
+      }
+    }
     let alive = 0;
     for (const c of this.creatures.values()) if (!c.dying) alive++;
 
@@ -599,7 +589,7 @@ export class Reef {
       if (current) {
         if (current.dying) alive++; // updateFromFlow revives it on the next line
         current.updateFromFlow(flow);
-      } else if (alive < CAP) {
+      } else if (alive < CAP && this.creatures.size < CAP * 2) {
         this.creatures.set(flow.id, new Creature(flow, this.scene, this.fx));
         alive++;
       }
@@ -609,26 +599,23 @@ export class Reef {
     }
   }
 
-  update(dt, t) {
-    // Class centroids + flock rosters for schooling species.
-    const sums = new Map();
+  update(dt, t, camera) {
+    if (camera) {
+      this.hasCamera = true;
+      camera.updateMatrixWorld();
+      viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      viewFrustum.setFromProjectionMatrix(viewMatrix);
+    }
+    // Local flock rosters. No global attraction that stalls lateral travel.
     this.flocks.clear();
     for (const c of this.creatures.values()) {
       if (c.dying || !(c.cls in SCHOOLING)) continue;
-      const e = sums.get(c.cls) ?? { x: 0, y: 0, z: 0, n: 0 };
-      e.x += c.group.position.x; e.y += c.group.position.y; e.z += c.group.position.z; e.n++;
-      sums.set(c.cls, e);
       if (!this.flocks.has(c.cls)) this.flocks.set(c.cls, []);
       this.flocks.get(c.cls).push(c);
     }
-    this.centroids.clear();
-    for (const [cls, e] of sums) {
-      this.centroids.set(cls, { x: e.x / e.n, y: e.y / e.n, z: e.z / e.n });
-    }
-
     const dead = [];
     for (const [id, c] of this.creatures) {
-      c.update(dt, t, this.centroids.get(c.cls), this.motion, this.flocks.get(c.cls));
+      c.update(dt, t, this.motion, this.flocks.get(c.cls), camera ? viewFrustum : null);
       if (c.dead) dead.push(id);
     }
     for (const id of dead) {

@@ -49,7 +49,7 @@ const CAPTION_COLOR_OVERRIDE = { bigflow: '#7dd3fc' };
 
 export function createTour({ camera, controls, reef, onDone }) {
   const captionEl = document.getElementById('tour-caption');
-  const legendEl = document.getElementById('legend');
+  const legendEl = document.getElementById('apps-toggle');
 
   const saved = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
   const shotFrom = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
@@ -115,7 +115,7 @@ export function createTour({ camera, controls, reef, onDone }) {
   function wideShot() {
     return {
       duration: SHOT_S,
-      caption: [{ text: 'every creature here is a real connection your Mac has open right now' }],
+      caption: [{ text: 'every swimmer comes from a real connection; closed connections swim out of view' }],
       tick() {
         live.pos.copy(WIDE_POS);
         live.look.copy(WIDE_LOOK);
@@ -171,7 +171,7 @@ export function createTour({ camera, controls, reef, onDone }) {
   function legendShot() {
     return {
       duration: SHOT_S,
-      caption: [{ text: 'the legend filters the water — hover it' }],
+      caption: [{ text: 'open Explore apps to follow one app through the reef' }],
       enter() { legendEl?.classList.add('tour-point'); },
       exit() { legendEl?.classList.remove('tour-point'); },
       tick() {

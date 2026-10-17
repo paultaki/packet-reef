@@ -1,0 +1,66 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+const threeURL = new URL('../public/vendor/three.module.js', import.meta.url).href;
+register('data:text/javascript,' + encodeURIComponent(`export function resolve(specifier, context, next) {
+  return next(specifier === 'three' ? ${JSON.stringify(threeURL)} : specifier, context);
+}`), import.meta.url);
+const THREE = await import('../public/vendor/three.module.js');
+const { Reef } = await import('../public/fish.js');
+const { buildCreature } = await import('../public/species.js');
+const flow = id => ({ id, cls:'https', inBps:0, outBps:0 });
+function setup() {
+  const reef = new Reef(new THREE.Scene());
+  const camera = new THREE.PerspectiveCamera(55, 1.4, .1, 220);
+  camera.position.set(0,4,30);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+  return {reef,camera};
+}
+test('idle flows cruise laterally without a centroid pulling them to a standstill', () => {
+  const {reef,camera}=setup();reef.applySnapshot({flows:[flow('idle')]});
+  const c=reef.creatures.get('idle');c.group.position.set(0,0,0);c.dir=1;c.yaw=0;
+  for(let n=0;n<180;n++)reef.update(1/60,n/60,camera);
+  assert.ok(c.group.position.x > 5);
+  reef.applySnapshot({flows:[flow('idle')]});assert.equal(c.dir,1);
+});
+test('closed flows leave at full size and are removed only beyond the view',()=>{
+  const {reef,camera}=setup();reef.applySnapshot({flows:[flow('exit')]});
+  const c=reef.creatures.get('exit');c.group.position.set(0,0,0);c.dir=1;c.yaw=0;c.scl=c.targetScale;c.group.scale.setScalar(c.scl);
+  reef.applySnapshot({flows:[]});
+  for(let n=0;n<60;n++)reef.update(1/60,n/60,camera);
+  assert.equal(c.dead,false);assert.ok(c.group.scale.x>.5);assert.ok(c.group.position.x>4);
+  for(let n=60;n<1500;n++)reef.update(1/60,n/60,camera);
+  assert.equal(reef.creatures.size,0);
+});
+test('offscreen live swimmers wrap once and continue inward',()=>{
+  const {reef,camera}=setup();reef.applySnapshot({flows:[flow('wrap')]});
+  const c=reef.creatures.get('wrap');c.group.position.set(70,0,0);c.dir=1;c.yaw=0;
+  reef.update(1/60,0,camera);const x=c.group.position.x;assert.ok(x<0);
+  reef.update(1/60,1/60,camera);assert.ok(c.group.position.x<0);assert.ok(c.group.position.x>x);
+});
+test('departure pool stays bounded under sustained connection churn',()=>{
+  const {reef}=setup();
+  for(let i=0;i<8;i++)reef.applySnapshot({flows:Array.from({length:150},(_,j)=>flow(`${i}-${j}`))});
+  assert.ok(reef.creatures.size<=300);
+});
+test('HTTPS appearance is stable per flow and includes five silhouettes/palettes',()=>{
+  const names=new Set();
+  for(let i=0;i<60;i++) {const a=buildCreature('https',String(i));names.add(a.userData.specimen);assert.equal(a.userData.specimen,buildCreature('https',String(i)).userData.specimen);}
+  assert.equal(names.size,5);
+});
+test('full departure pool never applies a new class to an old body',()=>{
+  const {reef}=setup();
+  reef.applySnapshot({flows:Array.from({length:150},(_,j)=>flow(`a-${j}`))});
+  reef.applySnapshot({flows:[]});
+  reef.applySnapshot({flows:Array.from({length:150},(_,j)=>flow(`b-${j}`))});
+  const original=reef.creatures.get('b-0');
+  reef.applySnapshot({flows:[{...flow('b-0'),cls:'tcpOther'}]});
+  assert.equal(original.dying,true);assert.equal(original.flow.cls,'https');
+  assert.ok(reef.creatures.size<=300);
+});
+test('offscreen departures release capacity on the next snapshot without waiting for motion',()=>{
+  const {reef,camera}=setup();reef.applySnapshot({flows:[flow('old')]});
+  const c=reef.creatures.get('old');c.group.position.set(100,0,0);c.yaw=0;
+  reef.update(0,0,camera);reef.applySnapshot({flows:[]});
+  reef.applySnapshot({flows:[flow('new')]});
+  assert.equal(reef.creatures.has('old'),false);assert.equal(reef.creatures.has('new'),true);
+});
