@@ -13,8 +13,8 @@ function geo(kind) {
       // Bumped for the realism pass (smooth shading now relies on having
       // enough vertices to interpolate normals across) — still tiny
       // geometry, cached once and shared across every creature.
-      sphere: () => new THREE.SphereGeometry(1, 16, 12),
-      dome: () => new THREE.SphereGeometry(1, 10, 7, 0, Math.PI * 2, 0, Math.PI / 2),
+      sphere: () => new THREE.SphereGeometry(1, 24, 16),
+      dome: () => new THREE.SphereGeometry(1, 32, 20, 0, Math.PI * 2, 0, Math.PI / 2),
       cone: () => new THREE.ConeGeometry(1, 1, 7),
       cyl: () => new THREE.CylinderGeometry(1, 1, 1, 6),
       box: () => new THREE.BoxGeometry(1, 1, 1),
@@ -67,7 +67,7 @@ export function setCreatureTime(t) {
 //     shared TIME uniform this file already uses for the caustic term, so
 //     the whole species glows in lockstep: a "bioluminescent chorus" that
 //     costs one shared uniform, not N materials or a per-frame JS loop.
-function addRim(material, colorHex, { jellyGlow = false } = {}) {
+function addRim(material, colorHex, { jellyGlow = false, swim = false } = {}) {
   const rim = new THREE.Color(colorHex).lerp(new THREE.Color(0xbfe9ff), 0.6);
   const belly = new THREE.Color(colorHex).lerp(new THREE.Color(0xdfeef5), 0.45);
   material.onBeforeCompile = (shader) => {
@@ -78,8 +78,10 @@ function addRim(material, colorHex, { jellyGlow = false } = {}) {
     // none of which these materials set — so it's used only as an anchor
     // point here, not as a source of a `worldPosition` variable to reuse.
     shader.vertexShader = (
-      'varying vec3 vCausticWorld;\nvarying float vCausticUp;\nvarying float vObjY;\n' + shader.vertexShader
-    ).replace(
+      'uniform float uCausticTime;\nvarying vec3 vCausticWorld;\nvarying float vCausticUp;\nvarying float vObjY;\n' + shader.vertexShader
+    ).replace('#include <begin_vertex>', `#include <begin_vertex>
+      ${swim ? 'float tailWeight = clamp((0.45-position.x)/1.8,0.0,1.0); transformed.z += sin(uCausticTime*5.0-position.x*3.1+modelMatrix[3].z*.31)*tailWeight*tailWeight*.13;' : ''}
+    `).replace(
       '#include <worldpos_vertex>',
       `#include <worldpos_vertex>
       vCausticWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
@@ -94,7 +96,7 @@ function addRim(material, colorHex, { jellyGlow = false } = {}) {
       {
         // Counter-shading, ahead of the lighting accumulation below so the
         // mixed albedo is what actually gets lit, not just tinted after.
-        diffuseColor.rgb = mix(uBellyColor, diffuseColor.rgb, smoothstep(-0.4, 0.3, vObjY));
+        diffuseColor.rgb = mix(diffuseColor.rgb * .75 + uBellyColor * .25, diffuseColor.rgb, smoothstep(-0.4, 0.3, vObjY));
       }
       {
         float fres = pow(1.0 - saturate(dot(normalize(normal), normalize(vViewPosition))), 3.0);
@@ -122,15 +124,16 @@ function addRim(material, colorHex, { jellyGlow = false } = {}) {
 }
 
 function mat(color, opts = {}) {
-  const key = `${currentCls}|${color}|${opts.transparent ? opts.opacity : 1}|${opts.emissive ?? 0}|${opts.mapName ?? ''}|${opts.flat ? 'f' : ''}|${opts.jellyGlow ? 'j' : ''}`;
+  const key = `${currentCls}|${color}|${opts.transparent ? opts.opacity : 1}|${opts.emissive ?? 0}|${opts.mapName ?? ''}|${opts.flat ? 'f' : ''}|${opts.jellyGlow ? 'j' : ''}|${opts.swim ? 's' : ''}|${opts.vertexColors ? 'v' : ''}`;
   if (!MATS.has(key)) {
     const material = new THREE.MeshStandardMaterial({
       color,
+      vertexColors: !!opts.vertexColors,
       map: opts.map ?? null,
       // Organic bodies get smooth shading; only coral (and ocean.js's
       // rocks, untouched here) keep the faceted low-poly look.
       flatShading: !!opts.flat,
-      roughness: 0.65,
+      roughness: 0.48,
       metalness: 0.05,
       emissive: opts.emissive ?? 0x000000,
       emissiveIntensity: opts.emissiveIntensity ?? 0.35,
@@ -139,7 +142,7 @@ function mat(color, opts = {}) {
       side: opts.side ?? THREE.FrontSide,
       depthWrite: opts.transparent ? false : true,
     });
-    addRim(material, color, { jellyGlow: !!opts.jellyGlow });
+    addRim(material, color, { jellyGlow: !!opts.jellyGlow, swim: !!opts.swim });
     // Fix round 1: Three's default customProgramCacheKey is
     // onBeforeCompile.toString() — identical source text for every material
     // built here regardless of the jellyGlow closure value, since the
@@ -148,7 +151,7 @@ function mat(color, opts = {}) {
     // plain material's cached GL program (and its onBeforeCompile edits),
     // so the pulse/fresnel-opacity code never actually ran. Keying on the
     // one flag that changes the injected GLSL forces a distinct program.
-    material.customProgramCacheKey = () => (opts.jellyGlow ? 'jellyGlow' : 'plain');
+    material.customProgramCacheKey = () => `${opts.jellyGlow ? 'jellyGlow' : 'plain'}-${opts.swim ? 'swim' : 'rigid'}`;
     MATS.set(key, material);
     if (!SPECIES_MATS.has(currentCls)) SPECIES_MATS.set(currentCls, []);
     SPECIES_MATS.get(currentCls).push({
@@ -244,9 +247,9 @@ const RZ = Math.PI / 2; // cones point +Y by default; rotate to point along X
 
 // Continuous longitudinal sections, facing +X. Shared per species.
 function sculpt(name, sections, color, opts = {}) {
-  const key = 'sculpt-' + name;
+  const key = 'sculpt-' + name + '-' + color;
   if (!GEO.has(key)) {
-    const pos = [], uv = [], indices = [], n = 32;
+    const pos = [], uv = [], colors = [], indices = [], n = 32;
     const curve = new THREE.CatmullRomCurve3(sections.map(([x,y,z])=>new THREE.Vector3(x,y,z)));
     const rings=curve.getPoints(64);
     rings.forEach(({x,y:ry,z:rz}, i) => {
@@ -255,6 +258,16 @@ function sculpt(name, sections, color, opts = {}) {
         const a = j / n * Math.PI * 2;
         pos.push(x, cy + Math.cos(a) * ry, Math.sin(a) * rz);
         uv.push(i / (rings.length - 1), j / n);
+        const skin = new THREE.Color(color);
+        const belly = Math.max(0, -Math.cos(a));
+        skin.lerp(new THREE.Color(0xe5ddc0), belly * .42);
+        if (name === 'clown' && (Math.abs(x+.48)<.095 || Math.abs(x-.38)<.09 || x<-.8)) skin.setHex(0xf4ead6);
+        if (name === 'butterfly' && (Math.abs(x-.53)<.07 || (x<-.25 && x>-.38))) skin.multiplyScalar(.28);
+        if (name === 'wrasse') skin.lerp(new THREE.Color(0x663b88), Math.exp(-Math.pow(Math.cos(a)*5,2))*.85);
+        if (name === 'tang' && Math.cos(a)>.12 && x>-.65 && x<.5) skin.multiplyScalar(.40);
+        const scaleGrain = Math.sin(i*2.4 + Math.floor(j/2)*1.3)*Math.sin(j*2.7)*.035;
+        skin.multiplyScalar(1+scaleGrain);
+        colors.push(skin.r,skin.g,skin.b);
         if (i && j) {
           const k = i * (n + 1) + j;
           indices.push(k, k - 1, k - n - 2, k, k - n - 2, k - n - 1);
@@ -264,10 +277,11 @@ function sculpt(name, sections, color, opts = {}) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geometry.setIndex(indices); geometry.computeVertexNormals();
     GEO.set(key, geometry);
   }
-  return new THREE.Mesh(GEO.get(key), mat(color, opts));
+  return new THREE.Mesh(GEO.get(key), mat(0xffffff, { ...opts, vertexColors:true, swim:name==='moray' }));
 }
 
 function fin(name, points, color) {
@@ -275,11 +289,15 @@ function fin(name, points, color) {
   if (!GEO.has(key)) {
     const shape = new THREE.Shape();
     shape.moveTo(...points[0]);
-    for (let i = 1; i < points.length; i++) shape.lineTo(...points[i]);
+    for (let i = 1; i < points.length; i++) {
+      const prev=points[i-1], q=points[i];
+      shape.quadraticCurveTo((prev[0]+q[0])*.5, (prev[1]+q[1])*.5+.035, ...q);
+    }
     shape.closePath();
     GEO.set(key, new THREE.ShapeGeometry(shape));
   }
-  return new THREE.Mesh(GEO.get(key), mat(color, { side: THREE.DoubleSide }));
+  const membrane = new THREE.Mesh(GEO.get(key), mat(color, { side: THREE.DoubleSide, transparent:!name.startsWith('whale'), opacity:name.startsWith('whale')?1:.82 }));
+  return membrane;
 }
 
 function tang(c) {
@@ -287,8 +305,6 @@ function tang(c) {
   g.add(sculpt('tang', [[-1.1,.04,.04],[-.8,.34,.14],[-.45,.62,.23],[0,.68,.27],[.48,.52,.22],[.85,.27,.13],[1.04,.10,.07],[1.1,.01,.01]], 0x167aca));
   // The dark palette marking follows the flank instead of floating above it.
   for (const side of [-1,1]) {
-    const mark = m('sphere',0x092844,{p:[-.10,.20,side*.243],s:[.62,.22,.025]}); g.add(mark);
-    const cheek = m('sphere',0x168dd9,{p:[.35,.21,side*.262],s:[.25,.12,.022]}); g.add(cheek);
     const pec = fin('tang-pec',[[.35,0],[.08,-.37],[-.26,-.22],[.06,.08]],0xf6c652);
     pec.position.z=side*.26; pec.rotation.x=side*.45; g.add(pec);
   }
@@ -308,13 +324,8 @@ function reefVariant(kind) {
   const color = kind === 2 ? 0xf3d14b : kind === 3 ? 0xe77b99 : 0x89d0c5;
   g.add(sculpt(slender ? 'wrasse' : 'butterfly', slender
     ? [[-1.25,.02,.02],[-.8,.22,.14],[0,.29,.20],[.7,.22,.15],[1.1,.03,.03]]
-    : [[-1,.02,.02],[-.55,.58,.15],[0,.82,.24],[.5,.62,.20],[.9,.18,.10],[1,.02,.02]], color));
+    : [[-1,.02,.02],[-.55,.43,.15],[0,.64,.24],[.5,.49,.20],[.9,.18,.10],[1,.02,.02]], color));
   for (const side of [-1,1]) {
-    if (slender) {
-      g.add(m('sphere',0x65275d,{p:[0,.05,side*.19],s:[.86,.055,.018]}));
-    } else {
-      for (const x of [-.35,.25]) g.add(m('sphere',kind===2?0x71502b:0x18576b,{p:[x,0,side*.218],s:[.07,.60,.026]}));
-    }
     const pec=fin('variant-pec',[[.3,0],[-.2,-.32],[-.1,.1]],color);
     pec.position.z=side*.22;pec.rotation.x=side*.55;g.add(pec);
   }
@@ -331,9 +342,6 @@ function reefVariant(kind) {
 function clownfish(c) {
   const g = new THREE.Group();
   g.add(sculpt('clown', [[-1,.03,.03],[-.7,.32,.20],[-.2,.47,.28],[.4,.40,.25],[.75,.22,.17],[.9,.02,.02]],c));
-  for (const side of [-1,1]) for (const x of [-.48,.4]) {
-    g.add(m('sphere',0xfff3d9,{p:[x,0,side*.23],s:[.09,x>0?.33:.35,.05]}));
-  }
   const tail=new THREE.Group();tail.position.x=-.9;
   tail.add(fin('clown-tail',[[0,0],[-.48,.3],[-.6,0],[-.48,-.3]],c));g.add(tail);
   g.add(fin('clown-back',[[-.65,.25],[-.4,.57],[.3,.49],[.5,.3]],0xe66d22));
@@ -371,21 +379,10 @@ function jellyfish(c) {
 }
 
 function eel(c) {
-  const g = new THREE.Group();
-  const segments = [];
-  for (let i = 0; i < 8; i++) {
-    const k = 1 - i / 9;
-    const seg = m(i === 0 ? 'sphere' : 'capsule', c, {
-      p: [0.45 - i * 0.42, 0, 0],
-      r: [0, 0, RZ],
-      s: [0.17 * k + 0.04, i === 0 ? 0.2 : 0.16, 0.15 * k + 0.03],
-    });
-    segments.push(seg);
-    g.add(seg);
-  }
-  eyes(g, 0.62, 0.08, 0.12, 0.05);
-  g.userData.anim = { style: 'undulate', segments };
-  return g;
+  const g=new THREE.Group();
+  g.add(sculpt('moray',[[-3,.008,.008],[-2.4,.08,.05],[-1.5,.17,.12],[-.5,.25,.19],[.35,.25,.20],[.7,.15,.12],[.78,.03,.03]],c));
+  eyes(g,.55,.1,.17,.045);
+  g.userData.anim={style:'undulate',segments:[]};return g;
 }
 
 function seahorse(c) {
@@ -538,24 +535,22 @@ function turtle(c) {
 function octopusArm(c, angle, baseR, headY) {
   const root = new THREE.Group();
   root.position.set(Math.cos(angle) * baseR, headY, Math.sin(angle) * baseR);
-  root.rotation.set(Math.sin(angle) * 0.5, 0, Math.cos(angle) * -0.5);
-  // Control points sweep out then hook back in (tip dx goes negative) —
-  // a straight-segment chain with only a small direction change per joint
-  // read as spider legs, not a curl; this gives each arm a visible bend.
-  g_octArmPts.length = 0;
-  g_octArmPts.push([0, 0], [0.24, 0.36], [0.4, 0.68], [0.3, 1.02]);
-  const radii = [0.11, 0.08, 0.05];
-  for (let i = 0; i < 3; i++) {
-    const [x0, y0] = g_octArmPts[i];
-    const [x1, y1] = g_octArmPts[i + 1];
-    const dx = x1 - x0, dy = y1 - y0;
-    const len = Math.hypot(dx, dy);
-    const seg = m('cyl', c, {
-      p: [(x0 + x1) / 2, (y0 + y1) / 2, 0],
-      r: [0, 0, Math.atan2(-dx, dy)],
-      s: [radii[i], len, radii[i]],
-    });
-    root.add(seg);
+  root.rotation.set(0, -angle, Math.PI - .35);
+  const key='octopus-arm-'+angle.toFixed(3);
+  if(!GEO.has(key)) {
+    const curve=new THREE.CatmullRomCurve3([new THREE.Vector3(0,0,0),new THREE.Vector3(.23,.34,0),new THREE.Vector3(.44,.74,.05),new THREE.Vector3(.27,1.15,.12),new THREE.Vector3(.05,1.08,.18)]);
+    const tube=new THREE.TubeGeometry(curve,32,1,8,false);
+    const positions=tube.attributes.position;
+    for(let i=0;i<=32;i++) {
+      const center=curve.getPointAt(i/32), radius=.12*Math.pow(1-i/32,.8)+.008;
+      for(let j=0;j<=8;j++) { const idx=i*9+j;positions.setXYZ(idx,center.x+(positions.getX(idx)-center.x)*radius,center.y+(positions.getY(idx)-center.y)*radius,center.z+(positions.getZ(idx)-center.z)*radius); }
+    }
+    tube.computeVertexNormals();GEO.set(key,tube);
+  }
+  root.add(new THREE.Mesh(GEO.get(key),mat(c)));
+  for(let i=1;i<8;i++) {
+    const t=i/9;
+    root.add(m('sphere',0xe6bbac,{p:[.40*Math.sin(t*2.5),t*1.15,-.075*(1-t)],s:[.037*(1-t*.6),.027,.015]}));
   }
   return root;
 }
@@ -575,8 +570,8 @@ function octopus(c) {
   // the head — an octopus's most recognizable feature, so they're sized
   // well past the shared eyes() helper's usual tiny-dot scale.
   for (const z of [1, -1]) {
-    g.add(m('sphere', 0xf0f7f5, { p: [0.52, 0.14, z * 0.22], s: [0.17, 0.17, 0.17] }));
-    g.add(m('sphere', 0x0a1820, { p: [0.61, 0.14, z * 0.25], s: [0.09, 0.09, 0.09] }));
+    g.add(m('sphere', 0xcfa36c, { p: [0.52, 0.14, z * 0.22], s: [0.105, 0.105, 0.105] }));
+    g.add(m('sphere', 0x0a1820, { p: [0.61, 0.14, z * 0.25], s: [0.075, 0.034, 0.07] }));
   }
   const arms = [];
   for (let i = 0; i < 8; i++) {
@@ -591,11 +586,7 @@ function octopus(c) {
 
 function mackerel(c) {
   const g = new THREE.Group();
-  // Fix round 1: a stretched sphere tapers to a point at both ends (unlike
-  // the uniform-diameter capsule the tang/tetra still use), reading as a
-  // leaner torpedo body next to the tang's flat disc.
-  g.add(m('sphere', c, { s: [1.25, 0.32, 0.24] }));
-  g.add(m('box', 0x4a6e8a, { p: [0, 0.18, 0], s: [1.55, 0.09, 0.16] }));
+  g.add(sculpt('mackerel',[[-1.2,.03,.03],[-.7,.23,.15],[.2,.32,.23],[.85,.19,.16],[1.2,.025,.03]],c));
   // Forked tail: two lobes in a V (wrapped in a group so the wiggle anim's
   // single `a.tail.rotation.y` still drives both lobes as one unit).
   const tail = new THREE.Group();
@@ -610,9 +601,8 @@ function mackerel(c) {
 
 function squid(c) {
   const g = new THREE.Group();
-  g.add(m('cone', c, { p: [0.5, 0, 0], r: [0, 0, -RZ], s: [0.32, 1.3, 0.32] }));
-  g.add(m('cone', c, { p: [0.95, 0.22, 0], r: [0, 0, -2.2], s: [0.3, 0.4, 0.06] }));
-  g.add(m('cone', c, { p: [0.95, -0.22, 0], r: [0, 0, -0.9], s: [0.3, 0.4, 0.06] }));
+  g.add(sculpt('squid-mantle',[[-.3,.20,.20],[0,.33,.30],[.6,.29,.24],[1.1,.14,.12],[1.35,.005,.005]],c));
+  g.add(fin('squid-fins',[[.25,0],[.9,.58],[1.3,0],[.9,-.58]],0xd598b0));
   eyes(g, -0.1, 0.12, 0.26, 0.08);
   const tentacles = [];
   for (let i = 0; i < 6; i++) {
@@ -723,14 +713,14 @@ export const SPECIES = {
   http:     { css: '#ff924c', hex: 0xff924c, creature: 'Clownfish',  label: 'HTTP',            depth: [-4, 2],   scale: 0.9,  speed: 2.8, build: clownfish },
   dns:      { css: '#2dffc4', hex: 0x2dffc4, creature: 'Neon tetra', label: 'DNS',             depth: [-1, 7],   scale: 0.9,  speed: 5.2, build: tetra },
   local:    { css: '#ffd23f', hex: 0xffd23f, creature: 'Seahorse',   label: 'Local discovery', depth: [-9, -4],  scale: 1.0,  speed: 0.7, build: seahorse },
-  ssh:      { css: '#8ddf6f', hex: 0x8ddf6f, creature: 'Moray eel',  label: 'SSH',             depth: [-10, -6], scale: 1.0,  speed: 2.2, build: eel },
+  ssh:      { css: '#718353', hex: 0x718353, creature: 'Moray eel',  label: 'SSH',             depth: [-10, -6], scale: 1.0,  speed: 2.2, build: eel },
   mail:     { css: '#8e9bff', hex: 0x8e9bff, creature: 'Manta ray',  label: 'Mail',            depth: [1, 8],    scale: 1.1,  speed: 2.4, build: manta },
   ntp:      { css: '#b5e48c', hex: 0xb5e48c, creature: 'Sea turtle', label: 'NTP',             depth: [-6, 0],   scale: 1.0,  speed: 1.1, build: turtle },
-  vpn:      { css: '#c77dff', hex: 0xc77dff, creature: 'Octopus',    label: 'VPN · Tunnel',    depth: [-10, -5], scale: 1.0,  speed: 1.0, build: octopus },
+  vpn:      { css: '#b87968', hex: 0xb87968, creature: 'Octopus',    label: 'VPN · Tunnel',    depth: [-10, -5], scale: 1.0,  speed: 1.0, build: octopus },
   icmp:     { css: '#ffe066', hex: 0xffe066, creature: 'Pufferfish', label: 'ICMP · ping',     depth: [-4, 2],   scale: 1.3,  speed: 2.6, build: pufferfish },
   bigflow:  { css: '#e8f4ff', hex: 0xbcd9ea, creature: 'Whale shark', label: 'Heavy transfer', depth: [-2, 5],   scale: 1.6,  speed: 1.6, build: whaleShark },
   tcpOther: { css: '#9fb3c8', hex: 0x9fb3c8, creature: 'Mackerel',   label: 'Other TCP',       depth: [-3, 5],   scale: 0.85, speed: 3.0, build: mackerel },
-  udpOther: { css: '#ff6b9d', hex: 0xff6b9d, creature: 'Squid',      label: 'Other UDP',       depth: [-6, 3],   scale: 0.9,  speed: 2.6, build: squid },
+  udpOther: { css: '#c47c99', hex: 0xc47c99, creature: 'Squid',      label: 'Other UDP',       depth: [-6, 3],   scale: 0.9,  speed: 2.6, build: squid },
   listener: { css: '#ff9e7d', hex: 0xff8a66, creature: 'Coral',      label: 'Listening port',  depth: [-12, -12], scale: 1.0, speed: 0,   build: coral },
 };
 

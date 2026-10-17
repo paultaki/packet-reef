@@ -116,6 +116,11 @@ class Creature {
     this.cls = flow.cls;
     this.def = SPECIES[flow.cls] ?? SPECIES.tcpOther;
     this.group = buildCreature(flow.cls, flow.id);
+    let seed=2166136261;
+    for(const ch of String(flow.id)) seed=Math.imul(seed^ch.charCodeAt(0),16777619)>>>0;
+    this.individualSize=.62+(seed%1000)/1000*.72;
+    this.cruisePace=.75+((seed>>>10)%1000)/1000*.55;
+    this.beatRate=.8+((seed>>>20)%1000)/1000*.45;
     this.phase = Math.random() * Math.PI * 2;
     this.wanderBase = rand(0, Math.PI * 2);
     this.jitter = new THREE.Vector3(rand(-3.5, 3.5), rand(-1.2, 1.2), rand(-3.5, 3.5));
@@ -239,7 +244,7 @@ class Creature {
     // but a terminal ping should be one purposeful courier crossing the
     // tank, so the pufferfish always swims straight through.
     if (this.cls === 'icmp') this.dir = 1;
-    this.targetScale = this.def.scale * sizeFactor(this.bps);
+    this.targetScale = this.def.scale * sizeFactor(this.bps) * this.individualSize;
   }
 
   die() {
@@ -253,7 +258,7 @@ class Creature {
   // so a fast-moving fish visibly beats harder, not just moves faster.
   animate(dt, t, speedNorm = 0) {
     const a = this.group.userData.anim ?? {};
-    const rate = a.rate ?? 1;
+    const rate = (a.rate ?? 1) * this.beatRate;
     const ph = this.phase;
     const base = (mesh, axis) => {
       const key = `base_${axis}`;
@@ -262,7 +267,8 @@ class Creature {
     };
     switch (a.style) {
       case 'wiggle': {
-        const amp = 0.35 + 0.4 * speedNorm;
+        const coast = .6 + .4 * Math.pow(Math.sin(t * .85 + ph), 2);
+        const amp = (.22 + .26 * speedNorm) * coast;
         a.tail.rotation.y = base(a.tail, 'y') + Math.sin(t * 6 * rate + ph) * amp;
         this.group.rotation.z = Math.sin(t * 2.2 * rate + ph) * 0.05;
         // Head-to-tail phase lag: the body yaws opposite the tail beat so
@@ -412,7 +418,7 @@ class Creature {
       : this.dir === -1 ? Math.PI
       : this.wanderBase + Math.sin(t * 0.1 + this.phase) * 1.5;
     const prevYaw = this.yaw;
-    this.yaw = lerpAngle(this.yaw, targetYaw, dt * (schools ? 2.3 : 1.6));
+    this.yaw = lerpAngle(this.yaw, targetYaw, dt * (schools ? 1.5 : 1.1));
     g.rotation.y = this.yaw;
 
     // Banking: free swimmers roll into turns like aircraft (rotation.x is
@@ -439,7 +445,7 @@ class Creature {
     // can scale with how active the flow actually is right now.
     const speedNorm = clamp((rateBoost - 0.7) / 1.3, 0, 1);
     const speedMul = this.animate(dt, t, speedNorm);
-    const speed = Math.max(this.dying ? 5 : 1.2, this.def.speed * speedMul * rateBoost) * motion;
+    const speed = Math.max(this.dying ? 5 : 1.2, this.def.speed * speedMul * rateBoost * this.cruisePace * (.88 + .12 * Math.sin(t * .85 + this.phase))) * motion;
     g.position.x += Math.cos(this.yaw) * speed * dt;
     g.position.z += -Math.sin(this.yaw) * speed * 0.55 * dt;
 
@@ -499,7 +505,7 @@ class Creature {
 
     // Depth band + gentle bob.
     const [yLo, yHi] = this.def.depth;
-    g.position.y += Math.sin(t * 0.7 + this.phase) * 0.25 * dt;
+    g.position.y += Math.sin(t * .42 + this.phase) * .20 * this.cruisePace * dt;
     if (!this.surfacing && (g.position.y < yLo || g.position.y > yHi)) {
       g.position.y = THREE.MathUtils.lerp(g.position.y, (yLo + yHi) / 2, dt * 0.8);
     }

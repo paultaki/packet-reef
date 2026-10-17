@@ -1,5 +1,11 @@
 # Agent Notes
 
+## 2026-10-17 · codex (organic creatures)
+- **Did:** Added surface-colored skin bands, curved translucent fin membranes, continuous eel and tapered octopus arms, smoother jellyfish domes, revised squid and mackerel silhouettes, natural cephalopod palettes, and stable individual size/pace/beat variation. 69 tests pass; live browser and close-up specimen check render without errors.
+- **Why:** Paul asked for less primitive-looking creatures and more natural variation in scale and motion.
+- **Next:** Local visual review. No push or deployment authorized.
+- **Watch out:** GPU deformation is restricted to the continuous moray body to avoid detaching separate fins/tails. Reef fish use tail-beat, coast, turn, and pace variation. Geometry skin-color cache includes base color. The hidden specimen inspection page is temporary and removed before handoff.
+
 ## 2026-10-17 · codex (aquarium mode)
 - **Did:** Hid the species panel, made activity and apps opt-in translucent drawers, replaced emoji controls with outline icons, spaced the requested hint order, added five deterministic HTTPS appearances, removed central clumping, and replaced shrink-away deaths with offscreen departures. 68 tests pass; desktop and 390px layout checked. Two review rounds resolved; final prescribed fixes closed under the verbatim-fix exemption.
 - **Why:** Paul requested a fun aquarium with fewer permanent instruments, more varied sea life, and continuous lateral swimming.

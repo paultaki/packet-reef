@@ -81,3 +81,12 @@ test('new uploads and downloads face into the tank immediately',()=>{
     assert.equal(reef.creatures.get('download').yaw,0);
   }
 });
+test('individual size and pace vary but remain stable when a flow returns',()=>{
+  const {reef}=setup();const flows=Array.from({length:30},(_,i)=>flow(`variety-${i}`));reef.applySnapshot({flows});
+  const sizes=[...reef.creatures.values()].map(c=>c.individualSize);
+  assert.ok(Math.max(...sizes)-Math.min(...sizes)>.4);
+  for(const c of reef.creatures.values()) {assert.ok(c.individualSize>=.62&&c.individualSize<=1.34);assert.ok(c.cruisePace>=.75&&c.cruisePace<=1.3);}
+  const original=reef.creatures.get('variety-0').targetScale;
+  reef.applySnapshot({flows:[]});reef.applySnapshot({flows});
+  assert.equal(reef.creatures.get('variety-0').targetScale,original);
+});
