@@ -1,5 +1,11 @@
 # Agent Notes
 
+## 2026-10-17 · codex (fish anatomy and swimming)
+- **Did:** Rebuilt reef fish, mackerel, tetra, and puffer bodies with narrower tail roots, gill covers, mouth seams, skin markings, and curved ray-textured fin membranes. Added shared-spine animation to fish, eel, and whale shark; rebuilt the seahorse as a continuous curved body, the ray with flexible wings, and turtle flippers as membranes. 75 tests pass; live reef, specimen sheet, and click identification checked in-browser without console errors.
+- **Why:** Paul requested the same anatomical and natural-motion treatment for the remaining fish.
+- **Next:** Paul reviews the updated local preview at http://localhost:7333. No push or deployment.
+- **Watch out:** Geometry remains shared and immutable; skeletons are per animal and disposed once. Pectorals animate independently near the steady head. Review status is recorded in docs/reviews/2026-10-17-fish-anatomy-review.md. No measured FPS claim.
+
 ## 2026-10-17 · codex (app visibility and soft creatures)
 - **Did:** Made app selection reserve creature capacity, clear stale effects, and follow a real matching creature with a close camera view. Rebuilt squid, octopus, and jellyfish with skinned flexible appendages, anatomical silhouettes, and distinct pulse rhythms. 72 tests pass; filtered octopus and paused filtered squid visibly checked in-browser.
 - **Why:** App selection could leave only effects visible while its creatures were missing from the bounded population or obscured by the reef.

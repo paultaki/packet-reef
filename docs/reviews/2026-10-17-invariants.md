@@ -10,3 +10,9 @@
 - The reef is a bounded visual sample, not an exhaustive connection table. At most 150 active bodies and 300 total bodies including departures. Under exceptional churn, new arrivals retry on subsequent samples rather than popping visible departures. Offscreen departures are reclaimed before admitting new flows, independent of motion. Class changes never update an old body with the new class's stats when capacity is full.
 - Paused SSE samples are recorded but return before applySnapshotToScene; background tabs may continue sampling while drawing is stopped.
 - HTTPS has five deterministic visual appearances. Protocol classification and exact application filtering remain unchanged. Closed connections are allowed to cruise out of sight.
+
+## Fish anatomy caches
+
+- `species.js` material cache includes class, color, transparent opacity, map name, and vertexColors. Fish membranes use opacity .86, vertexColors true, DoubleSide. Body meshes use opaque material; these calls cannot alias.
+- `rigFish` is only called while the creature root is identity. Every source geometry comes from stable module caches (`GEO` or anatomy cache), with fixed authored child transforms. Flow variation is applied to the outer creature group after rigging. Do not introduce random source transforms or uncached source geometry without changing cache ownership.
+- A fish's skinned parts share one skeleton, disposed once per creature. Immutable geometry is shared across spawns; tests assert equal geometry references across repeated builds. Skeleton state is never shared between animals.

@@ -123,3 +123,47 @@ test('soft limbs have normalized weights, finite geometry and separate skeletons
     }
   }
 });
+
+const { animateFish } = await import('../public/fish-anatomy.js');
+test('fish spine bends the tail while keeping the head steady and each animal independent',()=>{
+  for(const cls of ['https','http','dns','ssh','tcpOther','icmp']) {
+    const a=buildCreature(cls,'rig'),b=buildCreature(cls,'rig'),anim=a.userData.anim;
+    assert.equal(anim.style,'spine');assert.notEqual(anim.skeleton,b.userData.anim.skeleton);
+    const meshes=[],other=[];a.traverse(o=>{if(o.isSkinnedMesh)meshes.push(o);});b.traverse(o=>{if(o.isSkinnedMesh)other.push(o);});
+    meshes.forEach((mesh,i)=>assert.equal(mesh.geometry,other[i].geometry));
+    if(cls!=='ssh'){assert.equal(meshes[0].material.transparent,false);assert.ok(meshes.some(m=>m.material.transparent&&m.material.side===THREE.DoubleSide));}
+    const body=meshes[0],p=body.geometry.attributes.position;
+    let head=0,tail=0;
+    for(let i=0;i<p.count;i++){if(p.getX(i)>p.getX(head))head=i;if(p.getX(i)<p.getX(tail))tail=i;}
+    a.updateMatrixWorld(true);anim.skeleton.update();
+    const startHead=body.getVertexPosition(head,new THREE.Vector3()),startTail=body.getVertexPosition(tail,new THREE.Vector3());
+    animateFish(anim,.4,.8,.6);a.updateMatrixWorld(true);anim.skeleton.update();
+    assert.ok(body.getVertexPosition(head,new THREE.Vector3()).distanceTo(startHead)<1e-6);
+    assert.ok(body.getVertexPosition(tail,new THREE.Vector3()).distanceTo(startTail)>.005);
+    assert.equal(b.userData.anim.bones[2].rotation.y,0);
+    for(const mesh of meshes){
+      assert.equal(mesh.skeleton,anim.skeleton);
+      assert.ok([...mesh.geometry.attributes.position.array].every(Number.isFinite));
+      const w=mesh.geometry.attributes.skinWeight.array;
+      for(let i=0;i<w.length;i+=4)assert.ok(Math.abs(w[i]+w[i+1]+w[i+2]+w[i+3]-1)<1e-6);
+    }
+  }
+});
+test('shared fish skeleton is disposed once when its flow leaves',()=>{
+  const {reef}=setup();reef.applySnapshot({flows:[flow('dispose-rig')]});const c=reef.creatures.get('dispose-rig');
+  let calls=0;c.group.userData.anim.skeleton.dispose=()=>calls++;c.dispose(reef.scene);assert.equal(calls,1);
+});
+test('ray wing skin stays finite and bends on both sides during a swim cycle',()=>{
+  const {reef,camera}=setup();reef.applySnapshot({flows:[{...flow('ray'),cls:'mail'}]});
+  const c=reef.creatures.get('ray'),a=c.group.userData.anim;
+  for(let n=0;n<30;n++)reef.update(1/60,n/60,camera);
+  assert.equal(a.style,'ray');assert.ok(Math.abs(a.bones[1].rotation.x)>.001);
+  assert.equal(a.bones[1].rotation.x,-a.bones[3].rotation.x);
+  c.group.updateMatrixWorld(true);
+  c.group.traverse(o=>{if(!o.isSkinnedMesh)return;o.skeleton.update();
+    for(let i=0;i<o.geometry.attributes.position.count;i++){
+      const v=o.getVertexPosition(i,new THREE.Vector3());assert.ok(v.toArray().every(Number.isFinite));
+      const w=o.geometry.attributes.skinWeight;assert.ok(Math.abs(w.getX(i)+w.getY(i)+w.getZ(i)+w.getW(i)-1)<1e-6);
+    }
+  });
+});

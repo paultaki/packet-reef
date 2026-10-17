@@ -7,6 +7,7 @@ import { SPECIES, buildCreature, isGhosted } from './species.js';
 import { accessoryFor, headExtent } from './accessories.js';
 import { matchesApp } from './app-filter.js';
 import { animateSoftCreature } from './soft-creatures.js';
+import { animateFish } from './fish-anatomy.js';
 
 const BOUNDS_X = 36;
 const Z_RANGE = [-15, 7];
@@ -261,6 +262,7 @@ class Creature {
   animate(dt, t, speedNorm = 0) {
     const a = this.group.userData.anim ?? {};
     if(a.style?.startsWith('soft-')) return animateSoftCreature(a,t,this.phase);
+    if(a.style==='spine')return animateFish(a,t,this.phase,speedNorm,this.beatRate);
     const rate = (a.rate ?? 1) * this.beatRate;
     const ph = this.phase;
     const base = (mesh, axis) => {
@@ -300,6 +302,12 @@ class Creature {
         this.group.rotation.z = Math.sin(t * 1.6 + ph) * 0.12;
         a.fin.rotation.y = Math.sin(t * 9 + ph) * 0.5;
         break;
+      case 'ray':
+        for(const [root,tip,side] of [[1,2,-1],[3,4,1]]) {
+          a.bones[root].rotation.x=side*Math.sin(t*1.65+ph)*.30;
+          a.bones[tip].rotation.x=side*Math.sin(t*1.65+ph-.65)*.25;
+        }
+        break;
       case 'flap': {
         const f = Math.sin(t * 1.9 + ph) * 0.42;
         a.wings[0].rotation.x = f;
@@ -308,7 +316,8 @@ class Creature {
       }
       case 'paddle':
         for (let i = 0; i < a.flippers.length; i++) {
-          a.flippers[i].rotation.z = base(a.flippers[i], 'z') + Math.sin(t * 2.4 + ph + i * 1.6) * 0.35;
+          a.flippers[i].rotation.y = base(a.flippers[i], 'y') + Math.sin(t * 1.65 + ph + (i%2)*.7) * (i%2?.10:.34);
+          a.flippers[i].rotation.z = base(a.flippers[i], 'z') + Math.cos(t*1.65+ph) * (i%2?.05:.12);
         }
         break;
       case 'tangle':
@@ -535,7 +544,7 @@ class Creature {
     scene.remove(this.group);
     const seen = new Set();
     this.group.traverse((o) => {
-      if (o.isSkinnedMesh) o.skeleton.dispose();
+      if (o.isSkinnedMesh && !seen.has(o.skeleton)) { o.skeleton.dispose(); seen.add(o.skeleton); }
       if (o.isSprite) {
         o.material.map?.dispose();
         o.material.dispose();
