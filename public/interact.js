@@ -27,6 +27,10 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
   let lastHitAt = 0;
   let selected = null;
   let closedAt = null;
+  const followOffset = new THREE.Vector3();
+  const followPosition = new THREE.Vector3();
+  const savedPosition = new THREE.Vector3(), savedTarget = new THREE.Vector3();
+  let restoring = false;
 
   const el = {
     card: document.getElementById('inspector'),
@@ -121,9 +125,16 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
   // ---- selection ----
 
   function select(creature) {
+    if(creature && !selected && !restoring) { savedPosition.copy(camera.position); savedTarget.copy(controls.target); }
+    if(!creature && selected) restoring=true;
+    if(creature) restoring=false;
     if (selected) selected.selected = false; // fish.js owns the lift/ripple mechanics
     selected = creature;
-    if (selected) selected.selected = true;
+    if (selected) {
+      selected.selected = true;
+      const distance = Math.max(8, Math.max(selected.group.scale.x,selected.targetScale??0) * (selected.cls === 'bigflow' ? 13 : 7));
+      followOffset.set(0, distance * .65, distance);
+    }
     closedAt = null;
     el.card.hidden = !creature;
     if (creature) {
@@ -181,6 +192,11 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
   });
   el.close?.addEventListener('click', () => select(null));
 
+  controls.addEventListener('start', () => {
+    if(selected) select(null);
+    restoring=false;
+  });
+
   // ---- keyboard ----
 
   addEventListener('keydown', (e) => {
@@ -196,7 +212,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
 
   return {
     selectFlow: (id) => { const c = reef.creatures.get(id); if(c && !c.dying && c.group.visible) select(c); },
-    isFollowing: () => !!selected,
+    isFollowing: () => !!selected || restoring,
     clearSelection: () => select(null),
     onSample() {
       if (!selected) return;
@@ -236,11 +252,19 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
         hoverAcc = 0;
         refreshHover();
       }
+      if(restoring) {
+        const k=1-Math.exp(-dt*3);
+        camera.position.lerp(savedPosition,k);controls.target.lerp(savedTarget,k);
+        if(camera.position.distanceTo(savedPosition)<.02 && controls.target.distanceTo(savedTarget)<.02) restoring=false;
+      }
       if (selected) {
         if (selected.dead) {
           select(null);
         } else {
-          controls.target.lerp(selected.group.position, Math.min(1, dt * 2.8));
+          const k = 1 - Math.exp(-dt * 3);
+          controls.target.lerp(selected.group.position, k);
+          followPosition.copy(selected.group.position).add(followOffset);
+          camera.position.lerp(followPosition, k);
         }
       }
     },

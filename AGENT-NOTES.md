@@ -1,5 +1,11 @@
 # Agent Notes
 
+## 2026-10-17 · codex (app visibility and soft creatures)
+- **Did:** Made app selection reserve creature capacity, clear stale effects, and follow a real matching creature with a close camera view. Rebuilt squid, octopus, and jellyfish with skinned flexible appendages, anatomical silhouettes, and distinct pulse rhythms. 72 tests pass; filtered octopus and paused filtered squid visibly checked in-browser.
+- **Why:** App selection could leave only effects visible while its creatures were missing from the bounded population or obscured by the reef.
+- **Next:** Paul reviews the refreshed local preview at http://localhost:7333. No push or deployment.
+- **Watch out:** Independent review timed out after 180 seconds without a verdict; series stopped, no retry. Detailed evidence and anatomical references are in docs/reviews/2026-10-17-soft-creatures-review.md. App selection intentionally rebuilds the bounded population; totals remain network-wide.
+
 ## 2026-10-17 · codex (organic creatures)
 - **Did:** Added surface-colored skin bands, curved translucent fin membranes, continuous eel and tapered octopus arms, smoother jellyfish domes, revised squid and mackerel silhouettes, natural cephalopod palettes, and stable individual size/pace/beat variation. 70 tests pass; live browser and close-up specimen check render without errors. Two review rounds resolved, exact final prescriptions closed under the verbatim-fix exemption.
 - **Why:** Paul asked for less primitive-looking creatures and more natural variation in scale and motion.

@@ -190,5 +190,10 @@ export function createFx(scene) {
     }
   }
 
-  return { update, emitBubbles, ripple, emitGlyph };
+  function clear() {
+    life.fill(0);
+    for(const r of ripples) { r.age=Infinity; r.mesh.visible=false; }
+    for(const g of glyphs) { g.age=Infinity; g.sprite.visible=false; }
+  }
+  return { update, emitBubbles, ripple, emitGlyph, clear };
 }

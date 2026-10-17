@@ -90,12 +90,36 @@ test('individual size and pace vary but remain stable when a flow returns',()=>{
   reef.applySnapshot({flows:[]});reef.applySnapshot({flows});
   assert.equal(reef.creatures.get('variety-0').targetScale,original);
 });
-test('octopus arms extend downward and outward instead of crossing the center',()=>{
-  const g=buildCreature('vpn','octopus');
-  for(const arm of g.userData.anim.arms) {
-    arm.updateMatrix();
-    const tip=new THREE.Vector3(.05,1.08,.18).applyMatrix4(arm.matrix);
+test('octopus arms extend downward and outward instead of crossing the head',()=>{
+  const g=buildCreature('vpn','octopus');g.updateMatrixWorld(true);
+  assert.equal(g.userData.anim.limbs.length,8);
+  for(const arm of g.userData.anim.limbs) {
+    const tip=arm.userData.flex.bones[3].getWorldPosition(new THREE.Vector3());
+    const radial=arm.position.clone().sub(new THREE.Vector3(.36,.02,0));
     assert.ok(tip.y<arm.position.y);
-    assert.ok(tip.x*arm.position.x+tip.z*arm.position.z > arm.position.x**2+arm.position.z**2);
+    assert.ok(tip.clone().sub(arm.position).dot(radial)>0);
+  }
+});
+test('choosing an app frees unrelated capacity and materializes its real creatures',()=>{
+  const {reef}=setup();
+  const crowded=Array.from({length:150},(_,i)=>({...flow(`crowd-${i}`),proc:'Other'}));
+  const chosen={...flow('wanted'),proc:'Chosen'};
+  const snapshot={flows:[...crowded,chosen]};reef.applySnapshot(snapshot);
+  assert.equal(reef.creatures.has('wanted'),false);
+  reef.setAppFilter('Chosen',snapshot);
+  assert.equal(reef.creatures.size,1);assert.equal(reef.creatures.get('wanted').group.visible,true);
+  reef.applySnapshot(snapshot);assert.equal(reef.creatures.size,1);
+  reef.setAppFilter(null,snapshot);assert.ok(reef.creatures.size>1);
+});
+test('soft limbs have normalized weights, finite geometry and separate skeletons',()=>{
+  for(const cls of ['quic','vpn','udpOther']) {
+    const a=buildCreature(cls,'a'),b=buildCreature(cls,'b');
+    for(let j=0;j<a.userData.anim.limbs.length;j++) {
+      const x=a.userData.anim.limbs[j],y=b.userData.anim.limbs[j];
+      assert.equal(x.geometry,y.geometry);assert.notEqual(x.skeleton,y.skeleton);
+      const w=x.geometry.attributes.skinWeight.array;
+      for(let i=0;i<w.length;i+=4)assert.ok(Math.abs(w[i]+w[i+1]+w[i+2]+w[i+3]-1)<1e-6);
+      assert.ok([...x.geometry.attributes.position.array].every(Number.isFinite));
+    }
   }
 });

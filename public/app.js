@@ -154,7 +154,7 @@ document.getElementById('cinema-toggle').addEventListener('click', () => {
 // those creatures belong to) and gives each a brief ripple so the eye
 // finds them immediately. Leaving restores whatever filter (solo/none)
 // the user actually had active, via hud.refilter().
-const apps = createApps({ reef, interact, onChange: () => { tour.skip(); if(cinema.isDriving()) cinema.toggle(); hud.refilter(); } });
+const apps = createApps({ reef, interact, onChange: (name) => { tour.skip(); if(cinema.isDriving()) cinema.toggle(); setSpotlight(null); if(name) showApps(false); } });
 
 // A whale call greets each newly-promoted heavy transfer; a sonar blip
 // greets each new ping (the pufferfish announcing itself).

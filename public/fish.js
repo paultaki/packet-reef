@@ -5,6 +5,8 @@
 import * as THREE from 'three';
 import { SPECIES, buildCreature, isGhosted } from './species.js';
 import { accessoryFor, headExtent } from './accessories.js';
+import { matchesApp } from './app-filter.js';
+import { animateSoftCreature } from './soft-creatures.js';
 
 const BOUNDS_X = 36;
 const Z_RANGE = [-15, 7];
@@ -173,8 +175,8 @@ class Creature {
       const hex = this.def.hex;
       fx?.emitBubbles(pos, 20, { spread: 2.2, rise: 2.0, sizeMul: 1.8 });
       fx?.ripple(pos, hex);
-      setTimeout(() => fx?.ripple(pos, hex), 150);
-      setTimeout(() => fx?.ripple(pos, hex), 300);
+      setTimeout(() => { if(!this.dead && this.group.visible) fx?.ripple(pos, hex); }, 150);
+      setTimeout(() => { if(!this.dead && this.group.visible) fx?.ripple(pos, hex); }, 300);
     } else {
       // Arrival: a soft ripple in the water where the new flow appeared.
       fx?.ripple(this.group.position, this.def.hex);
@@ -258,6 +260,7 @@ class Creature {
   // so a fast-moving fish visibly beats harder, not just moves faster.
   animate(dt, t, speedNorm = 0) {
     const a = this.group.userData.anim ?? {};
+    if(a.style?.startsWith('soft-')) return animateSoftCreature(a,t,this.phase);
     const rate = (a.rate ?? 1) * this.beatRate;
     const ph = this.phase;
     const base = (mesh, axis) => {
@@ -429,7 +432,7 @@ class Creature {
     // either can't yaw meaningfully or the roll reads as jitter — and so
     // is the ICMP courier, which swims a fixed straight line.
     const style = g.userData.anim?.style;
-    if (this.anchorX == null && this.cls !== 'icmp' && style !== 'pulse' && style !== 'tangle' && style !== 'coral') {
+    if (this.anchorX == null && this.cls !== 'icmp' && style !== 'pulse' && style !== 'tangle' && style !== 'coral' && !style?.startsWith('soft-')) {
       const yawRate = dt > 1e-4 ? angleDelta(prevYaw, this.yaw) / dt : 0;
       const bankTarget = clamp(-yawRate * 0.35, -0.5, 0.5);
       this.bank = THREE.MathUtils.lerp(this.bank ?? 0, bankTarget, dt * 3);
@@ -532,6 +535,7 @@ class Creature {
     scene.remove(this.group);
     const seen = new Set();
     this.group.traverse((o) => {
+      if (o.isSkinnedMesh) o.skeleton.dispose();
       if (o.isSprite) {
         o.material.map?.dispose();
         o.material.dispose();
@@ -558,7 +562,17 @@ export class Reef {
     this.fx = fx;
     this.creatures = new Map();
     this.flocks = new Map();
+    this.appFilter = null;
     this.motion = 1; // reduced-motion sets this to ~0.35
+  }
+
+  setAppFilter(name, snapshot) {
+    this.appFilter = name;
+    this.fx?.clear?.();
+    for(const [id,c] of this.creatures) {
+      if(!matchesApp(c.flow,name)) { c.dead=true; c.dispose(this.scene); this.creatures.delete(id); }
+    }
+    this.applySnapshot(snapshot);
   }
 
   applySnapshot(snap) {
@@ -596,7 +610,7 @@ export class Reef {
       if (current) {
         if (current.dying) alive++; // updateFromFlow revives it on the next line
         current.updateFromFlow(flow);
-      } else if (alive < CAP && this.creatures.size < CAP * 2) {
+      } else if (alive < CAP && this.creatures.size < CAP * 2 && matchesApp(flow,this.appFilter)) {
         this.creatures.set(flow.id, new Creature(flow, this.scene, this.fx));
         alive++;
       }
@@ -668,7 +682,8 @@ export class Reef {
       group.userData.creature = pseudo;
       this.scene.add(group);
       this.corals.set(key, pseudo);
-      this.fx?.emitBubbles(group.position, 2, { spread: 0.4, rise: 0.8 });
+      group.visible = matchesApp(pseudo.flow, this.appFilter);
+      if(group.visible) this.fx?.emitBubbles(group.position, 2, { spread: 0.4, rise: 0.8 });
     }
     for (const [key, coral] of this.corals) {
       if (!present.has(key)) {

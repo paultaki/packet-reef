@@ -3,6 +3,7 @@
 // with group.userData.anim describing how fish.js should animate it.
 
 import * as THREE from 'three';
+import { buildSoftCreature } from './soft-creatures.js';
 
 // ---- shared caches (geometries are unit-sized; meshes scale them) ----
 
@@ -357,26 +358,7 @@ function tetra(c) {
   return g;
 }
 
-function jellyfish(c) {
-  const g = new THREE.Group();
-  const dome = m('dome', c, { s: [0.8, 0.7, 0.8], o: { transparent: true, opacity: 0.5, emissive: c, emissiveIntensity: 0.5, side: THREE.DoubleSide, jellyGlow: true } });
-  g.add(dome);
-  g.add(m('sphere', c, { p: [0, 0.18, 0], s: [0.3, 0.22, 0.3], o: { transparent: true, opacity: 0.85, emissive: c, emissiveIntensity: 0.9, jellyGlow: true } }));
-  const tentacles = [];
-  for (let i = 0; i < 12; i++) {
-    const a = i / 12 * Math.PI * 2, key='jelly-strand-'+i;
-    if(!GEO.has(key)) {
-      const points=[];
-      for(let j=0;j<16;j++) points.push(new THREE.Vector3(Math.sin(j*.65+i)*.08,-j*.16*(1+i%3*.22),Math.cos(j*.6+i)*.08));
-      GEO.set(key,new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points),24,.012,4,false));
-    }
-    const t=new THREE.Mesh(GEO.get(key),mat(0xe9b9ef,{transparent:true,opacity:.65,emissive:0x804eac,emissiveIntensity:.3}));
-    t.position.set(Math.cos(a)*.55,0,Math.sin(a)*.55);
-    tentacles.push(t);g.add(t);
-  }
-  g.userData.anim = { style: 'pulse', dome, tentacles };
-  return g;
-}
+function jellyfish() { return buildSoftCreature('quic',{mat,sculpt,fin,eyes}); }
 
 function eel(c) {
   const g=new THREE.Group();
@@ -532,57 +514,7 @@ function turtle(c) {
 // position/rotation (same outward-and-down spoke formula the old single-
 // mesh arm used) then carries that curl out into the world as a radial
 // skirt below the head.
-function octopusArm(c, angle, baseR, headY) {
-  const root = new THREE.Group();
-  root.position.set(Math.cos(angle) * baseR, headY, Math.sin(angle) * baseR);
-  root.rotation.set(0, Math.PI - angle, Math.PI - .35);
-  const key='octopus-arm-'+angle.toFixed(3);
-  if(!GEO.has(key)) {
-    const curve=new THREE.CatmullRomCurve3([new THREE.Vector3(0,0,0),new THREE.Vector3(.23,.34,0),new THREE.Vector3(.44,.74,.05),new THREE.Vector3(.27,1.15,.12),new THREE.Vector3(.05,1.08,.18)]);
-    const tube=new THREE.TubeGeometry(curve,32,1,8,false);
-    const positions=tube.attributes.position;
-    for(let i=0;i<=32;i++) {
-      const center=curve.getPointAt(i/32), radius=.12*Math.pow(1-i/32,.8)+.008;
-      for(let j=0;j<=8;j++) { const idx=i*9+j;positions.setXYZ(idx,center.x+(positions.getX(idx)-center.x)*radius,center.y+(positions.getY(idx)-center.y)*radius,center.z+(positions.getZ(idx)-center.z)*radius); }
-    }
-    tube.computeVertexNormals();GEO.set(key,tube);
-  }
-  root.add(new THREE.Mesh(GEO.get(key),mat(c)));
-  for(let i=1;i<8;i++) {
-    const t=i/9;
-    root.add(m('sphere',0xe6bbac,{p:[.40*Math.sin(t*2.5),t*1.15,-.075*(1-t)],s:[.037*(1-t*.6),.027,.015]}));
-  }
-  return root;
-}
-const g_octArmPts = []; // scratch, reused per-arm build (not per-frame)
-
-function octopus(c) {
-  const g = new THREE.Group();
-  // Sculpt round 2: a sphere-with-straight-legs read as no species at all.
-  // Real signature is a bulbous mantle tilted back off a distinct head, big
-  // recognizable eyes, and 8 arms that curl rather than point like spokes.
-  g.add(m('sphere', c, { p: [-0.16, 0.46, 0], r: [0, 0, Math.PI / 6], s: [0.56, 0.74, 0.56] }));
-  // Head sits forward and slightly proud of the mantle (a small gap from
-  // the arm attachment ring below) so it reads as its own feature instead
-  // of disappearing into either the mantle above or the arm cluster below.
-  g.add(m('sphere', c, { p: [0.24, 0.08, 0], s: [0.4, 0.38, 0.4] }));
-  // Large eyes: pale sclera + dark pupil per side, sitting on the front of
-  // the head — an octopus's most recognizable feature, so they're sized
-  // well past the shared eyes() helper's usual tiny-dot scale.
-  for (const z of [1, -1]) {
-    g.add(m('sphere', 0xcfa36c, { p: [0.52, 0.14, z * 0.22], s: [0.105, 0.105, 0.105] }));
-    g.add(m('sphere', 0x0a1820, { p: [0.61, 0.14, z * 0.25], s: [0.075, 0.034, 0.07] }));
-  }
-  const arms = [];
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2 + 0.2;
-    const arm = octopusArm(c, a, 0.3, -0.22);
-    arms.push(arm);
-    g.add(arm);
-  }
-  g.userData.anim = { style: 'tangle', arms };
-  return g;
-}
+function octopus() { return buildSoftCreature('vpn',{mat,sculpt,fin,eyes}); }
 
 function mackerel(c) {
   const g = new THREE.Group();
@@ -599,25 +531,7 @@ function mackerel(c) {
   return g;
 }
 
-function squid(c) {
-  const g = new THREE.Group();
-  g.add(sculpt('squid-mantle',[[-.3,.20,.20],[0,.33,.30],[.6,.29,.24],[1.1,.14,.12],[1.35,.005,.005]],c));
-  g.add(fin('squid-fins',[[.25,0],[.9,.58],[1.3,0],[.9,-.58]],0xd598b0));
-  eyes(g, -0.1, 0.12, 0.26, 0.08);
-  const tentacles = [];
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const t = m('cyl', c, {
-      p: [-0.55, Math.cos(a) * 0.14, Math.sin(a) * 0.14],
-      r: [0, 0, RZ],
-      s: [0.04, 0.7, 0.04],
-    });
-    tentacles.push(t);
-    g.add(t);
-  }
-  g.userData.anim = { style: 'jet', tentacles };
-  return g;
-}
+function squid() { return buildSoftCreature('udpOther',{mat,sculpt,fin,eyes}); }
 
 // Whale sharks earn a procedural spot pattern — their signature.
 // 256px (up from 128) with size-varied spots reads noticeably better at the

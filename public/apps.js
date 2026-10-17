@@ -22,7 +22,12 @@ export function createApps({reef, interact, onChange}) {
     for(const c of reef.corals?.values()??[])c.group.visible=matchesApp(c.flow,selected);
   }
   function choose(name) {
-    selected=name;interact.clearSelection();apply();render();onChange?.();
+    selected=name;interact.clearSelection();reef.setAppFilter(name,snapshot);apply();render();onChange?.(name);
+    if(name) {
+      const candidates=[...reef.creatures.values()].filter(c=>!c.dying&&!c.dead&&matchesApp(c.flow,name));
+      candidates.sort((a,b)=>b.bps-a.bps);
+      if(candidates.length) interact.selectFlow(candidates[0].id);
+    }
   }
   function render() {
     const query=search.value.trim().toLocaleLowerCase();
@@ -51,20 +56,23 @@ export function createApps({reef, interact, onChange}) {
       star.setAttribute('aria-label',`${favorites.has(app.name)?'Unpin':'Pin'} ${app.name}`);
       star.setAttribute('aria-pressed',String(favorites.has(app.name)));
       row.querySelector('small').textContent=formatRate(app.bps);
-      row.title=`${app.name}: ${app.count} displayed flows`;
+      row.title=`${app.name}: ${app.count} connections`;
     }
     document.getElementById('app-empty').hidden=visible>0;
     clear.hidden=!selected;
     filterState.hidden=!selected;
     filterState.textContent=selected ? 'Viewing '+selected+' / totals remain network-wide' : '';
     const matching=snapshot.flows.filter(f=>matchesApp(f,selected));
-    summary.textContent=selected?`${selected} / ${matching.length} flows in view`:`${roster.length} apps / all displayed flows`;
+    summary.textContent=selected?`${selected} / ${matching.length} connections`:`${roster.length} apps / all connections`;
     const displayed=selected?matching:[];
     const ids=new Set(displayed.map(f=>f.id));
     for(const [id,row] of flowRows)if(!ids.has(id)){row.remove();flowRows.delete(id);}
     for(const flow of displayed) {
       let row=flowRows.get(flow.id);
       if(!row){row=document.createElement('button');row.type='button';row.className='flow-row';row.addEventListener('click',()=>interact.selectFlow(flow.id));flowRows.set(flow.id,row);flowsEl.append(row);}
+      const body=reef.creatures.get(flow.id);
+      row.disabled=!body || body.dying || body.dead;
+      row.title=row.disabled?'Waiting for this connection to enter the reef':'Bring this creature into view';
       row.textContent=`${flow.service || flow.remote || 'Unknown destination'} · ${formatRate((flow.inBps ?? 0)+(flow.outBps ?? 0))}`;
     }
     flowsEl.hidden=!selected;
