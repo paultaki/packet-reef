@@ -1,7 +1,7 @@
 # Agent Notes
 
 ## 2026-10-17 · codex (aquarium mode)
-- **Did:** Hid the species panel, made activity and apps opt-in translucent drawers, replaced emoji controls with outline icons, spaced the requested hint order, added five deterministic HTTPS appearances, removed central clumping, and replaced shrink-away deaths with offscreen departures. 66 tests pass; desktop and 390px layout checked.
+- **Did:** Hid the species panel, made activity and apps opt-in translucent drawers, replaced emoji controls with outline icons, spaced the requested hint order, added five deterministic HTTPS appearances, removed central clumping, and replaced shrink-away deaths with offscreen departures. 68 tests pass; desktop and 390px layout checked. Two review rounds resolved; final prescribed fixes closed under the verbatim-fix exemption.
 - **Why:** Paul requested a fun aquarium with fewer permanent instruments, more varied sea life, and continuous lateral swimming.
 - **Next:** Local visual review at http://localhost:7333. No push or deployment.
 - **Watch out:** The reef is a bounded visual sample (150 active, 300 total including departing bodies). Under extreme churn, new arrivals wait for visible departures to exit; offscreen departures release capacity immediately. Recently closed flows remain visible while departing. HTTPS appearance no longer implies blue tang only.
