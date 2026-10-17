@@ -9,6 +9,7 @@ import { createPipeline } from './effects.js';
 import { createFx } from './fx.js';
 import { Reef } from './fish.js';
 import { createHud } from './hud.js';
+import { createApps } from './apps.js';
 import { createInteraction } from './interact.js';
 import { createAudio } from './audio.js';
 import { createCinema } from './cinema.js';
@@ -153,19 +154,7 @@ document.getElementById('cinema-toggle').addEventListener('click', () => {
 // those creatures belong to) and gives each a brief ripple so the eye
 // finds them immediately. Leaving restores whatever filter (solo/none)
 // the user actually had active, via hud.refilter().
-hud.onTopHover((procName) => {
-  if (!procName) { hud.refilter(); return; }
-  const matchedClasses = new Set();
-  for (const c of reef.creatures.values()) {
-    if (c.dying || c.flow?.proc !== procName) continue;
-    matchedClasses.add(c.cls);
-    fx.ripple(c.group.position, c.def.hex);
-  }
-  // Nothing currently on screen for this proc (e.g. its flow just expired) —
-  // ghosting the whole reef down to nothing would be a jarring dead-end,
-  // so leave the display as-is rather than blacking it out.
-  if (matchedClasses.size) setSpotlight(matchedClasses);
-});
+const apps = createApps({ reef, interact, onChange: () => { tour.skip(); if(cinema.isDriving()) cinema.toggle(); hud.refilter(); } });
 
 // A whale call greets each newly-promoted heavy transfer; a sonar blip
 // greets each new ping (the pufferfish announcing itself).
@@ -199,6 +188,7 @@ function applySnapshotToScene(snap) {
   reef.applySnapshot(snap);
   reef.applyListeners(snap.listeners);
   hud.updateStats(snap);
+  apps.update(snap);
 }
 
 function setPaused(next) {

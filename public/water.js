@@ -117,7 +117,7 @@ export function buildWaterSurface(scene) {
 
         // Snell's window: the bright disc directly above the viewer.
         float dist = length(vWorld.xz - uCam.xz);
-        float window = smoothstep(46.0, 6.0, dist);
+        float window = 1.0 - smoothstep(6.0, 46.0, dist);
 
         float sparkle = smoothstep(0.55, 1.0, w * 0.5 + w2 + w3 + 0.35);
         vec3 col = mix(uBase, uBright, window * 0.75 + sparkle * 0.35);
@@ -131,10 +131,10 @@ export function buildWaterSurface(scene) {
         float edgeBand = 1.0 - smoothstep(0.0, 2.0, abs(dist - 26.0));
         col = mix(col, uFringe, edgeBand * 0.4);
 
-        float alpha = 0.14 + window * 0.34 + sparkle * 0.2;
+        float alpha = 0.07 + window * 0.16 + sparkle * 0.09;
 
         // Fade the far edges so the plane never shows a hard rim.
-        alpha *= smoothstep(125.0, 70.0, dist);
+        alpha *= 1.0 - smoothstep(70.0, 125.0, dist);
         gl_FragColor = vec4(col, alpha);
       }`,
   });

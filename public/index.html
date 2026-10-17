@@ -34,11 +34,13 @@
     <button id="photo-toggle" aria-label="Save a photo card" title="save a photo card (P)">📷</button>
   </div>
 
+  <p id="filter-state" class="hud filter-state" hidden></p>
   <div id="shutter-flash" aria-hidden="true"></div>
 
   <nav class="hud hud--legend" id="legend" aria-label="Traffic legend">
     <h2>In the water</h2>
     <ul id="legend-list"></ul>
+    <p class="habitat-note">Scenery is habitat. Swimmers are live flows.</p>
     <p class="legend-empty" hidden>ocean is quiet — no active flows</p>
   </nav>
 
@@ -79,10 +81,17 @@
 
   <div id="hover-chip" hidden></div>
 
-  <aside class="hud hud--top" id="top-talkers">
-    <h2>Top talkers</h2>
-    <ul id="top-list"></ul>
+  <aside class="hud hud--apps" aria-label="Filter by application">
+    <div class="apps-heading"><h2>Life in your network</h2><span class="live-orbit" aria-hidden="true"></span></div>
+    <p class="apps-intro">Follow an app through the reef.</p>
+    <label class="app-search-wrap"><svg width="15" height="15" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="m12 12 5 5"/></svg><input id="app-search" type="search" placeholder="Find an app" aria-label="Find an app" autocomplete="off"></label>
+    <div id="app-list"></div>
+    <p id="app-empty" hidden>No matching apps in this snapshot.</p>
+    <div class="apps-selection"><p id="app-summary" aria-live="polite"></p><button id="app-clear" hidden>Show all</button></div>
+    <div id="app-flows" aria-label="Connections for selected app" hidden></div>
   </aside>
+  <button id="mobile-guide" type="button" aria-expanded="false">Species guide</button>
+  <ul id="top-list" hidden></ul>
 
   <footer class="hud hud--hint"><span class="hint-dir">swims <span class="dir">→</span> downloading · <span class="dir">←</span> uploading · </span>click a fish to identify it · <kbd>space</kbd> pause<span class="hint-keys"> · <kbd>H</kbd> hide HUD · <kbd>C</kbd> cinema tour · <kbd>P</kbd> save photo</span><span class="hint-ping"> · <code>ping</code> anything to summon the pufferfish</span></footer>
 

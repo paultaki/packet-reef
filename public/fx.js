@@ -97,7 +97,7 @@ export function createFx(scene) {
   const ripples = [];
   for (let i = 0; i < RIPPLE_POOL; i++) {
     const mesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.82, 1, 28),
+      new THREE.RingGeometry(0.97, 1, 48),
       new THREE.MeshBasicMaterial({
         color: 0xffffff, transparent: true, opacity: 0,
         blending: THREE.AdditiveBlending, depthWrite: false,
@@ -168,8 +168,8 @@ export function createFx(scene) {
         r.mesh.visible = false;
         continue;
       }
-      r.mesh.scale.setScalar(0.6 + k * 3.4);
-      r.mesh.material.opacity = 0.45 * (1 - k);
+      r.mesh.scale.setScalar(0.4 + k * 2.2);
+      r.mesh.material.opacity = 0.20 * (1 - k);
       r.mesh.lookAt(camera.position);
     }
 

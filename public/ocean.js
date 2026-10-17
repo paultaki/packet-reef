@@ -2,12 +2,13 @@
 // bubbles, marine snow, kelp, rocks. Pure scenery — no traffic data here.
 
 import * as THREE from 'three';
+import { buildHabitat } from './habitat.js';
 
 const FLOOR_Y = -12;
 // Fix round 1 (visual QA): 0.5 read as "textured dark teal" at normal camera
 // distance, not "sunlight dancing on sand." Bumped once; ceiling is still
 // no visible disco/strobe floor.
-const FLOOR_CAUSTIC_INTENSITY = 0.65;
+const FLOOR_CAUSTIC_INTENSITY = 0.19;
 
 function backdrop() {
   const geometry = new THREE.SphereGeometry(95, 24, 16);
@@ -196,8 +197,10 @@ export function buildOcean(scene) {
   const sun = new THREE.DirectionalLight(0xcfeaff, 1.15);
   sun.position.set(10, 32, 14);
   scene.add(sun);
-  const ambient = new THREE.AmbientLight(0x1c4a5e, 0.5);
+  const ambient = new THREE.AmbientLight(0x6d9ba5, 0.7);
   scene.add(ambient);
+  const fill = new THREE.DirectionalLight(0x88dace, 1.2);
+  fill.position.set(-20, 9, 25); scene.add(fill);
 
   // Task 5b: generated (Higgsfield) sand photo, applied on top of the
   // existing procedural floor material rather than replacing it — see
@@ -236,12 +239,12 @@ export function buildOcean(scene) {
   const shafts = [];
   for (let i = 0; i < 10; i++) {
     const w = 2.0 + Math.random() * 3.0;
-    const baseOpacity = 0.08 + Math.random() * 0.08;
+    const baseOpacity = 0.035 + Math.random() * 0.04;
     const mat = shaftMaterial(baseOpacity);
     const shaft = new THREE.Mesh(new THREE.PlaneGeometry(w, 36), mat);
     const baseX = -27 + i * 6 + Math.random() * 2;
     shaft.position.set(baseX, 4, -8 - Math.random() * 4);
-    shaft.rotation.z = 0.12 + Math.random() * 0.1;
+    shaft.rotation.z = 0.30 + Math.random() * 0.08;
     scene.add(shaft);
     shafts.push({
       mesh: shaft, base: shaft.rotation.z, baseX, baseOpacity, ph: Math.random() * 6,
@@ -267,38 +270,8 @@ export function buildOcean(scene) {
   });
   scene.add(snow.points);
 
-  // Kelp strands (CPU vertex sway — tiny vertex counts).
   const kelp = [];
-  const kelpMat = new THREE.MeshStandardMaterial({
-    color: 0x26705a, roughness: 0.9, side: THREE.DoubleSide,
-  });
-  for (let i = 0; i < 7; i++) {
-    const baseX = -30 + i * 10 + Math.random() * 4;
-    const baseZ = -11 - Math.random() * 3;
-    const ph = Math.random() * 6;
-    // Three crossed blades per stalk so it reads as foliage from any angle.
-    for (let b = 0; b < 3; b++) {
-      const h = 6.5 + Math.random() * 4.5;
-      const g = new THREE.PlaneGeometry(1.0 + Math.random() * 0.5, h, 1, 7);
-      g.translate(0, h / 2, 0);
-      const blade = new THREE.Mesh(g, kelpMat);
-      blade.position.set(baseX + (b - 1) * 0.3, FLOOR_Y, baseZ);
-      blade.rotation.y = (b / 3) * Math.PI + Math.random() * 0.4;
-      scene.add(blade);
-      kelp.push({ geometry: g, base: g.attributes.position.array.slice(), ph: ph + b * 0.4, h });
-    }
-  }
-
-  // Rocks. Task 5b tried a generated rock-surface map here (see the note
-  // above buildOcean) — dropped, stayed procedural flat color.
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x2c4452, roughness: 1, flatShading: true });
-  for (let i = 0; i < 6; i++) {
-    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), rockMat);
-    rock.position.set((Math.random() - 0.5) * 60, FLOOR_Y + 0.4, -6 - Math.random() * 8);
-    rock.scale.set(1 + Math.random() * 2, 0.7 + Math.random(), 1 + Math.random());
-    rock.rotation.set(Math.random(), Math.random(), Math.random());
-    scene.add(rock);
-  }
+  buildHabitat(scene);
 
   function update(dt, t, motion) {
     // Accumulate on its own clock (rather than reading t directly) so

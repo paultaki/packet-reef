@@ -33,7 +33,7 @@ export function createCinema({ camera, controls, reef, reduced, onStart, onStop 
   let startedAt = 0;
   let lastType = null;
 
-  const alive = () => [...reef.creatures.values()].filter((c) => !c.dying && !c.dead);
+  const alive = () => [...reef.creatures.values()].filter((c) => !c.dying && !c.dead && c.group.visible);
 
   // ---- shots: each returns {duration, caption, tick(k)} or null ----
   // tick() writes `desired` and may return false to cut early (subject gone).
@@ -60,7 +60,7 @@ export function createCinema({ camera, controls, reef, reduced, onStart, onStop 
       duration: 16,
       caption,
       tick(k) {
-        if (subject.dead || subject.dying) return false;
+        if (subject.dead || subject.dying || !subject.group.visible) return false;
         // Frame from the creature's LIVE scale — a busy whale shark grows
         // far past its species base size and would swallow the camera.
         const dist = 8 + subject.group.scale.x * 7;
@@ -131,12 +131,12 @@ export function createCinema({ camera, controls, reef, reduced, onStart, onStop 
   }
 
   function coralShot() {
-    const n = reef.corals?.size ?? 0;
+    const n = [...(reef.corals?.values() ?? [])].filter(c=>c.group.visible).length;
     if (!n) return null;
     const dir = Math.random() < 0.5 ? 1 : -1;
     return {
       duration: 20,
-      caption: `Coral garden — ${n} listening port${n === 1 ? '' : 's'}`,
+      caption: `Living beacons — ${n} listening port${n === 1 ? '' : 's'}`,
       tick(k) {
         const e = ease(k);
         const x = dir * (-20 + 40 * e);

@@ -1,5 +1,11 @@
 # Agent Notes
 
+## 2026-10-17 · codex
+- **Did:** Built a local reef-channel visual overhaul: continuous tang/clownfish/whale meshes, curved jellyfish filaments, deterministic instanced coral shelves and sea fans, softer lighting, exact app filtering, search, local pins, keyboard connection inspection, and a mobile app/species switch. 59 unit tests pass; desktop and 390px iframe layouts checked in the live browser.
+- **Why:** Paul requested substantial improvements to creature quality, habitat composition, and app filtering with a local preview.
+- **Next:** Finish the confirming scoped code review, then Paul reviews the local visual result. No push or deployment authorized.
+- **Watch out:** Global totals and species counts remain network-wide under app filtering. Static habitat coral is scenery; existing interactive listener coral still represents real listening ports. Review round one accepted unnamed-app robustness and stable connection focus; rejected inactive-tour-skip speculation because skip() already guards state=off. No physical-device or measured FPS claim.
+
 ## 2026-09-01 · claude-code (hero GIF)
 - **Did:** Shipped the deferred README hero: canvas.captureStream(30)+MediaRecorder recording of the cinema tour (25.8s webm source kept at ~/Development/.media/packet-reef/hero/), best 11s window cut to docs/hero.gif (720x405, 10fps, 13.1MB — hqdn3d denoise + 128-color Bayer palette; caustics grain otherwise blows GIF size 3x) + docs/poster.png (1280px, for og/social later). README now opens with the GIF. Commit 3bb8c76.
 - **Why:** Paul's original glow-up item #1, deferred until visuals landed — they have.

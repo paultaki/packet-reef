@@ -242,40 +242,74 @@ const RZ = Math.PI / 2; // cones point +Y by default; rotate to point along X
 
 // ---- builders ----
 
+// Continuous longitudinal sections, facing +X. Shared per species.
+function sculpt(name, sections, color, opts = {}) {
+  const key = 'sculpt-' + name;
+  if (!GEO.has(key)) {
+    const pos = [], uv = [], indices = [], n = 32;
+    const curve = new THREE.CatmullRomCurve3(sections.map(([x,y,z])=>new THREE.Vector3(x,y,z)));
+    const rings=curve.getPoints(64);
+    rings.forEach(({x,y:ry,z:rz}, i) => {
+      const cy=0; ry=Math.max(.005,ry);rz=Math.max(.005,rz);
+      for (let j = 0; j <= n; j++) {
+        const a = j / n * Math.PI * 2;
+        pos.push(x, cy + Math.cos(a) * ry, Math.sin(a) * rz);
+        uv.push(i / (rings.length - 1), j / n);
+        if (i && j) {
+          const k = i * (n + 1) + j;
+          indices.push(k, k - 1, k - n - 2, k, k - n - 2, k - n - 1);
+        }
+      }
+    });
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geometry.setIndex(indices); geometry.computeVertexNormals();
+    GEO.set(key, geometry);
+  }
+  return new THREE.Mesh(GEO.get(key), mat(color, opts));
+}
+
+function fin(name, points, color) {
+  const key = 'fin-' + name;
+  if (!GEO.has(key)) {
+    const shape = new THREE.Shape();
+    shape.moveTo(...points[0]);
+    for (let i = 1; i < points.length; i++) shape.lineTo(...points[i]);
+    shape.closePath();
+    GEO.set(key, new THREE.ShapeGeometry(shape));
+  }
+  return new THREE.Mesh(GEO.get(key), mat(color, { side: THREE.DoubleSide }));
+}
+
 function tang(c) {
   const g = new THREE.Group();
-  // Sculpt round 2: round-disc-plus-bars (fix round 1) read as no fish at
-  // all — a surgeonfish is LONGER than tall (~1.6:1), laterally compressed,
-  // with a low dorsal/anal ridge that follows the back's curve rather than
-  // floating over the head as a detached slab. Body is a stretched sphere
-  // longer in x than y for the first time; fins are low swept cones tucked
-  // against the body instead of full-length boxes standing proud of it.
-  g.add(m('sphere', c, { s: [1.1, 0.7, 0.22] }));
-  const tail = m('cone', 0xffd23f, { p: [-1.05, 0, 0], r: [0, 0, -RZ], s: [0.3, 0.42, 0.12] });
-  g.add(tail);
-  // Dorsal/anal fins: low swept ridges whose BASE sits inside the body
-  // (so they read as attached, not floating) while the apex clears the
-  // body's own top/bottom surface (y ~ +-0.7 at this cross-section) so the
-  // ridge is actually visible in silhouette instead of buried in the oval.
-  g.add(m('cone', c, { p: [-0.1, 0.75, 0], r: [0, 0, 0.5], s: [0.62, 0.5, 0.05] }));
-  g.add(m('cone', c, { p: [-0.1, -0.71, 0], r: [0, 0, -0.5], s: [0.48, 0.38, 0.05] }));
-  // Small pectoral fin, swept back off the flank.
-  g.add(m('cone', c, { p: [0.2, -0.02, 0.2], r: [1.15, 0, -0.55], s: [0.16, 0.3, 0.04] }));
-  eyes(g, 0.75, 0.16, 0.16, 0.065);
-  g.userData.anim = { style: 'wiggle', tail };
-  return g;
+  g.add(sculpt('tang', [[-1.1,.04,.04],[-.8,.34,.14],[-.45,.62,.23],[0,.68,.27],[.48,.52,.22],[.85,.27,.13],[1.04,.10,.07],[1.1,.01,.01]], 0x167aca));
+  // The dark palette marking follows the flank instead of floating above it.
+  for (const side of [-1,1]) {
+    const mark = m('sphere',0x092844,{p:[-.10,.20,side*.243],s:[.62,.22,.025]}); g.add(mark);
+    const cheek = m('sphere',0x168dd9,{p:[.35,.21,side*.262],s:[.25,.12,.022]}); g.add(cheek);
+    const pec = fin('tang-pec',[[.35,0],[.08,-.37],[-.26,-.22],[.06,.08]],0xf6c652);
+    pec.position.z=side*.26; pec.rotation.x=side*.45; g.add(pec);
+  }
+  g.add(fin('tang-dorsal',[[-.9,.23],[-.6,.66],[.1,.78],[.65,.43],[.0,.52]],0x1161a7));
+  g.add(fin('tang-anal',[[-.85,-.22],[-.35,-.69],[.37,-.57],[.0,-.45]],0x104c89));
+  const tail = new THREE.Group(); tail.position.x=-1.0;
+  tail.add(fin('tang-tail',[[0,0],[-.65,.43],[-.51,0],[-.65,-.43]],0xffd14c));g.add(tail);
+  eyes(g,.78,.16,.15,.055);
+  g.userData.anim={style:'wiggle',tail,rate:.8}; return g;
 }
 
 function clownfish(c) {
   const g = new THREE.Group();
-  g.add(m('sphere', c, { s: [0.85, 0.55, 0.3] }));
-  g.add(m('box', 0xf6f7f2, { p: [0.32, 0, 0], s: [0.16, 1.06, 0.64] }));
-  g.add(m('box', 0xf6f7f2, { p: [-0.32, 0, 0], s: [0.14, 0.9, 0.6] }));
-  const tail = m('cone', c, { p: [-0.95, 0, 0], r: [0, 0, -RZ], s: [0.3, 0.4, 0.12] });
-  g.add(tail);
-  eyes(g, 0.6, 0.14, 0.24, 0.06);
-  g.userData.anim = { style: 'wiggle', tail };
-  return g;
+  g.add(sculpt('clown', [[-1,.03,.03],[-.7,.32,.20],[-.2,.47,.28],[.4,.40,.25],[.75,.22,.17],[.9,.02,.02]],c));
+  for (const side of [-1,1]) for (const x of [-.48,.4]) {
+    g.add(m('sphere',0xfff3d9,{p:[x,0,side*.23],s:[.09,x>0?.33:.35,.05]}));
+  }
+  const tail=new THREE.Group();tail.position.x=-.9;
+  tail.add(fin('clown-tail',[[0,0],[-.48,.3],[-.6,0],[-.48,-.3]],c));g.add(tail);
+  g.add(fin('clown-back',[[-.65,.25],[-.4,.57],[.3,.49],[.5,.3]],0xe66d22));
+  eyes(g,.65,.12,.18,.055);g.userData.anim={style:'wiggle',tail};return g;
 }
 
 function tetra(c) {
@@ -293,15 +327,16 @@ function jellyfish(c) {
   g.add(dome);
   g.add(m('sphere', c, { p: [0, 0.18, 0], s: [0.3, 0.22, 0.3], o: { transparent: true, opacity: 0.85, emissive: c, emissiveIntensity: 0.9, jellyGlow: true } }));
   const tentacles = [];
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const t = m('cyl', c, {
-      p: [Math.cos(a) * 0.42, -0.6, Math.sin(a) * 0.42],
-      s: [0.025, 1.15, 0.025],
-      o: { transparent: true, opacity: 0.45 },
-    });
-    tentacles.push(t);
-    g.add(t);
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * Math.PI * 2, key='jelly-strand-'+i;
+    if(!GEO.has(key)) {
+      const points=[];
+      for(let j=0;j<16;j++) points.push(new THREE.Vector3(Math.sin(j*.65+i)*.08,-j*.16*(1+i%3*.22),Math.cos(j*.6+i)*.08));
+      GEO.set(key,new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points),24,.012,4,false));
+    }
+    const t=new THREE.Mesh(GEO.get(key),mat(0xe9b9ef,{transparent:true,opacity:.65,emissive:0x804eac,emissiveIntensity:.3}));
+    t.position.set(Math.cos(a)*.55,0,Math.sin(a)*.55);
+    tentacles.push(t);g.add(t);
   }
   g.userData.anim = { style: 'pulse', dome, tentacles };
   return g;
@@ -575,14 +610,14 @@ function spotsTexture() {
   const c = document.createElement('canvas');
   c.width = c.height = 256;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#7e9fb4';
+  ctx.fillStyle = '#34677d';
   ctx.fillRect(0, 0, 256, 256);
   ctx.fillStyle = 'rgba(220, 238, 248, 0.8)';
   for (let row = 0; row < 14; row++) {
     for (let col = 0; col < 14; col++) {
       const x = col * 18.5 + (row % 2 ? 9 : 0) + 5;
       const y = row * 18.5 + 8;
-      const size = 2 + Math.random() * 3.2;
+      const size = 1.2 + ((row * 17 + col * 7) % 9) / 9 * 1.2;
       ctx.beginPath();
       ctx.arc(x, y, size, 0, Math.PI * 2);
       ctx.fill();
@@ -590,57 +625,27 @@ function spotsTexture() {
   }
   spotsTex = new THREE.CanvasTexture(c);
   spotsTex.wrapS = spotsTex.wrapT = THREE.RepeatWrapping;
-  spotsTex.repeat.set(4, 3);
+  spotsTex.repeat.set(1.8, 1);
   return spotsTex;
 }
 
 function whaleShark(c) {
   const g = new THREE.Group();
-  g.add(m('capsule', 0xa8c4d6, {
-    r: [0, 0, RZ], s: [1.05, 1.6, 0.85],
-    o: { map: spotsTexture(), mapName: 'spots' },
-  }));
-  g.add(m('capsule', 0xcfe8f5, { p: [0, -0.5, 0], r: [0, 0, RZ], s: [0.85, 1.45, 0.6] }));
-  // Head: fix round 1 — the original tall, narrow head-widen capsule read
-  // as a bolted-on horn once the mouth/eyes sat on it. A whale shark's real
-  // signature is a flat, wide, blunt head with a near-full-width terminal
-  // mouth, so the head is flattened vertically and widened laterally
-  // (rather than made taller) to sit flush with the body's own silhouette.
-  // Sculpt round 2: that head capsule's own radius was still wider than
-  // the main body had already tapered to at the same x — a visible bump
-  // where the two surfaces met. Shrinking the head's radius and sliding it
-  // forward, closer to where the main body's taper is nearly finished,
-  // blends the two into one continuous line instead of a stepped seam.
-  g.add(m('capsule', 0xa8c4d6, { p: [1.65, -0.06, 0], r: [0, 0, RZ], s: [0.42, 0.5, 1.15] }));
-  const tail = m('cone', c, { p: [-2.15, 0.2, 0], r: [0, 0, -RZ], s: [0.16, 0.9, 1.1] });
+  const skin={map:spotsTexture(),mapName:'spots-v2'};
+  g.add(sculpt('whale', [[-3.4,.08,.10],[-2.8,.19,.22],[-2,.37,.40],[-1,.60,.65],[0,.73,.86],[1,.65,.96],[1.9,.43,.91],[2.35,.26,.74],[2.48,.12,.50],[2.5,.02,.01]],0x94bbca,skin));
+  const tail=new THREE.Group();tail.position.set(-3.3,0,0);
+  tail.add(fin('whale-tail',[[.12,0],[-.62,.65],[-1.03,1.65],[-1.16,1.7],[-1.04,.4],[-.63,0],[-.96,-.97],[-.77,-1.05],[-.27,-.38]],0x427b91));
   g.add(tail);
-  // Vertical tail fluke: two lobes at the tip instead of one symmetric cone
-  // — the upper lobe reads bigger, matching a real shark's heterocercal tail.
-  g.add(m('cone', c, { p: [-2.85, 0.55, 0], r: [0, 0, -1.9], s: [0.12, 0.55, 0.35] }));
-  g.add(m('cone', c, { p: [-2.85, -0.15, 0], r: [0, 0, -1.2], s: [0.12, 0.42, 0.28] }));
-  g.add(m('cone', c, { p: [-0.2, 1.0, 0], r: [0, 0, -0.4], s: [0.5, 0.8, 0.12] }));
-  g.add(m('cone', c, { p: [0.4, -0.5, 0.9], r: [1.3, 0, -0.6], s: [0.5, 0.7, 0.1] }));
-  g.add(m('cone', c, { p: [0.4, -0.5, -0.9], r: [-1.3, 0, -0.6], s: [0.5, 0.7, 0.1] }));
-  // Mouth: wide and terminal, spanning nearly the full flattened head width
-  // (head scale z=1.15 -> full width 2.3; fix round 1 take 2 widened the
-  // mouth from 1.05 to 2.05, ~89% of that width, since the first pass was
-  // still under half the head width and read as a slit, not a mouth).
-  g.add(m('box', 0x162229, { p: [2.02, -0.32, 0], s: [0.12, 0.1, 2.05] }));
-  // Gill slits: three per side, just behind the head.
-  for (const side of [1, -1]) {
-    for (let i = 0; i < 3; i++) {
-      g.add(m('box', 0x33454f, {
-        p: [0.95 - i * 0.19, 0.02, side * 0.92],
-        r: [0, 0, side * 0.12],
-        s: [0.05, 0.42, 0.045],
-      }));
-    }
+  g.add(fin('whale-dorsal',[[.2,.65],[-.42,1.67],[-.72,1.78],[-.68,.75],[-1.35,.48]],0x477c90));
+  g.add(fin('whale-dorsal-small',[[-1.8,.35],[-2.14,.82],[-2.33,.3]],0x477c90));
+  for (const side of [-1,1]) {
+    const wing=fin('whale-pectoral',[[.8,0],[-.42,1.65],[-1.0,2.2],[-.88,1.4],[-.42,.1]],0x56899a);
+    wing.rotation.x=side*Math.PI/2; wing.position.set(.1,-.30,side*.64);g.add(wing);
+    for(let i=0;i<5;i++) g.add(m('sphere',0x244e60,{p:[1.05-i*.18,-.08,side*(.94-i*.025)],s:[.025,.27,.025],r:[0,0,-.22]}));
   }
-  // Eyes: small, set low and wide near the mouth corners rather than high
-  // and centered — pushed further out to sit at the now-wider mouth's edge.
-  eyes(g, 1.72, -0.12, 1.08, 0.055);
-  g.userData.anim = { style: 'wiggle', tail, rate: 0.45 };
-  return g;
+  g.add(m('sphere',0x1b3b49,{p:[2.40,-.12,0],s:[.08,.032,.55]}));
+  eyes(g,2.02,.05,.83,.045);
+  g.userData.anim={style:'wiggle',tail,rate:.32};return g;
 }
 
 // Coral marks a listening port — a server rooted to the sea floor.

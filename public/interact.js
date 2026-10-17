@@ -49,8 +49,8 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
     pointer.y = -(clientY / innerHeight) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
     const roots = [];
-    for (const c of reef.creatures.values()) if (!c.dying) roots.push(c.group);
-    if (reef.corals) for (const c of reef.corals.values()) roots.push(c.group);
+    for (const c of reef.creatures.values()) if (!c.dying && c.group.visible) roots.push(c.group);
+    if (reef.corals) for (const c of reef.corals.values()) if(c.group.visible) roots.push(c.group);
     const hit = raycaster.intersectObjects(roots, true)[0];
     if (!hit) return null;
     let node = hit.object;
@@ -75,7 +75,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
   // needs it more, since it floats free next to the cursor.
   const REMOTE_MAX = 48;
   function shortRemote(remote) {
-    if (!remote) return 'local broadcast';
+    if (!remote) return 'unknown destination';
     return remote.length > REMOTE_MAX ? `${remote.slice(0, REMOTE_MAX - 1)}…` : remote;
   }
 
@@ -142,7 +142,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
     el.proc.textContent = flow.proc ?? '—';
     el.proc.title = flow.procRaw && flow.procRaw !== flow.proc ? flow.procRaw : '';
     el.service.textContent = flow.service ?? '—';
-    el.remote.textContent = flow.remote ?? 'local broadcast';
+    el.remote.textContent = flow.remote ?? 'unknown destination';
     el.rateIn.textContent = formatRate(flow.inBps ?? 0);
     el.rateOut.textContent = formatRate(flow.outBps ?? 0);
     el.state.textContent = selected.cls === 'listener' ? 'listening'
@@ -195,6 +195,7 @@ export function createInteraction({ camera, controls, reef, histories, renderer,
   });
 
   return {
+    selectFlow: (id) => { const c = reef.creatures.get(id); if(c && !c.dying && c.group.visible) select(c); },
     isFollowing: () => !!selected,
     clearSelection: () => select(null),
     onSample() {

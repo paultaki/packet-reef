@@ -246,7 +246,7 @@ class Creature {
   }
 
   die() {
-    if (!this.dying) this.fx?.emitBubbles(this.group.position, 5, { spread: 0.4 });
+    if (!this.dying) (this.group.visible ? this.fx : null)?.emitBubbles(this.group.position, 5, { spread: 0.4 });
     this.dying = true;
   }
 
@@ -384,7 +384,7 @@ class Creature {
       if (this.echoT >= 1.4) {
         this.echoT = 0;
         this.puffK = 1;
-        this.fx?.ripple(g.position, this.def.hex);
+        (this.group.visible ? this.fx : null)?.ripple(g.position, this.def.hex);
       }
       if (this.puffK > 0) {
         scl *= 1 + 0.35 * Math.sin(Math.PI * this.puffK);
@@ -394,7 +394,7 @@ class Creature {
 
     // Hover lift: +8% scale while hovered (lerped in/out), plus one soft
     // ripple the instant hover starts — not a continuous effect.
-    if (this.hovered && !this._wasHovered) this.fx?.ripple(g.position, this.def.hex);
+    if (this.hovered && !this._wasHovered) (this.group.visible ? this.fx : null)?.ripple(g.position, this.def.hex);
     this._wasHovered = this.hovered;
     this.hoverK = THREE.MathUtils.lerp(this.hoverK, this.hovered ? 1 : 0, dt * 6);
     scl *= 1 + 0.08 * this.hoverK;
@@ -408,7 +408,7 @@ class Creature {
       this.selRippleT += dt;
       if (this.selRippleT >= 2) {
         this.selRippleT = 0;
-        this.fx?.ripple(g.position, this.def.hex);
+        (this.group.visible ? this.fx : null)?.ripple(g.position, this.def.hex);
       }
     } else {
       this.selRippleT = 0;
@@ -461,7 +461,7 @@ class Creature {
       if (this.wakeAcc > 0.14) {
         this.wakeAcc = 0;
         const back = 1.1 * g.scale.x;
-        this.fx?.emitBubbles({
+        (this.group.visible ? this.fx : null)?.emitBubbles({
           x: g.position.x - Math.cos(this.yaw) * back,
           y: g.position.y + 0.2,
           z: g.position.z + Math.sin(this.yaw) * back,
@@ -489,7 +489,7 @@ class Creature {
           g.updateMatrixWorld();
           _glyphWorld.set(this.accessory.headX, 0.4, 0);
           g.localToWorld(_glyphWorld);
-          this.fx?.emitGlyph(_glyphWorld, this.accessory.glyph, this.accessory.glyphColor);
+          (this.group.visible ? this.fx : null)?.emitGlyph(_glyphWorld, this.accessory.glyph, this.accessory.glyphColor);
         }
       }
     }
@@ -502,7 +502,7 @@ class Creature {
       if (this.surfacing) {
         g.position.y += (13.4 - g.position.y) * dt * 0.5;
         if (g.position.y > 12.6) {
-          this.fx?.emitBubbles(g.position, 8, { rise: 2.4, spread: 0.6 });
+          (this.group.visible ? this.fx : null)?.emitBubbles(g.position, 8, { rise: 2.4, spread: 0.6 });
           this.surfacing = false;
           this.breath = rand(45, 90);
         }

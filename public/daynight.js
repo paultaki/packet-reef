@@ -18,11 +18,11 @@ const CROSSFADE_HOURS = 20 / 60;
 // reinterpretation of it.
 export const PALETTES = {
   day: {
-    fogColor: 0x07344c, fogDensity: 0.018,
-    deep: 0x041d2c, shallow: 0x177390,
-    sunColor: 0xcfeaff, sunIntensity: 1.15,
-    hemiIntensity: 0.95, shaftOpacityMul: 1,
-    sandTint: 0x4d6c70,
+    fogColor: 0x0a4653, fogDensity: 0.015,
+    deep: 0x042c3c, shallow: 0x237a83,
+    sunColor: 0xcfeaff, sunIntensity: 2.1,
+    hemiIntensity: 1.4, shaftOpacityMul: 1,
+    sandTint: 0x789b98,
     waterBright: 0xbdf3ff, waterBase: 0x1d7fa3,
     nightGlow: 0,
   },
@@ -49,7 +49,7 @@ export const PALETTES = {
     // untouched — oceanic, as required.
     deep: 0x041d2c, shallow: 0x523a3e,
     sunColor: 0xffd9b0, sunIntensity: 0.7,
-    hemiIntensity: 0.95, shaftOpacityMul: 0.6,
+    hemiIntensity: 1.4, shaftOpacityMul: 0.6,
     sandTint: 0x5c4a3a,
     waterBright: 0xffe3c2, waterBase: 0x5a3a2a,
     nightGlow: 0,
@@ -57,8 +57,8 @@ export const PALETTES = {
   night: {
     fogColor: 0x030d18, fogDensity: 0.018,
     deep: 0x010a12, shallow: 0x0a2a3d,
-    sunColor: 0x9fb8d8, sunIntensity: 0.15,
-    hemiIntensity: 0.4, shaftOpacityMul: 0.3,
+    sunColor: 0x9fb8d8, sunIntensity: 0.65,
+    hemiIntensity: 0.9, shaftOpacityMul: 0.3,
     sandTint: 0x16232a,
     waterBright: 0x6fa8d0, waterBase: 0x0a1f30,
     nightGlow: 1,
@@ -81,7 +81,7 @@ export const PALETTES = {
     // enough to read as first light.
     deep: 0x041d2c, shallow: 0x7a4a5e,
     sunColor: 0xffb8c8, sunIntensity: 0.7,
-    hemiIntensity: 0.95, shaftOpacityMul: 0.6,
+    hemiIntensity: 1.4, shaftOpacityMul: 0.6,
     sandTint: 0x5a4650,
     waterBright: 0xffd7e6, waterBase: 0x4a2f42,
     nightGlow: 0,
