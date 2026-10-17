@@ -3,7 +3,7 @@
 ## 2026-10-17 · codex
 - **Did:** Built a local reef-channel visual overhaul: continuous tang/clownfish/whale meshes, curved jellyfish filaments, deterministic instanced coral shelves and sea fans, softer lighting, exact app filtering, search, local pins, keyboard connection inspection, and a mobile app/species switch. 59 unit tests pass; desktop and 390px iframe layouts checked in the live browser.
 - **Why:** Paul requested substantial improvements to creature quality, habitat composition, and app filtering with a local preview.
-- **Next:** Final confirming review pending after adding inspector visibility release and missing-rate normalization; pins also sort first on initial load. Paul reviews the local visual result. No push or deployment authorized.
+- **Next:** Final scoped correction review clean at d1cdb14. Paul reviews the local visual result at http://localhost:7333. No push or deployment authorized.
 - **Watch out:** Global totals and species counts remain network-wide under app filtering. Static habitat coral is scenery; existing interactive listener coral still represents real listening ports. Review round one accepted unnamed-app robustness and stable connection focus; rejected inactive-tour-skip speculation because skip() already guards state=off. No physical-device or measured FPS claim.
 
 ## 2026-09-01 · claude-code (hero GIF)
